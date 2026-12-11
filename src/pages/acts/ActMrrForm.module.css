@@ -1,0 +1,120 @@
+.form {
+  padding: 0 0 28px;
+}
+
+.section {
+  background: white;
+  border-radius: var(--stng-radius-md, 12px);
+  padding: 12px;
+  margin: 0 12px 12px;
+  box-shadow: var(--stng-shadow-card, 0 1px 4px rgba(0, 0, 0, 0.06));
+  border: 1px solid var(--stng-border, #e5e7eb);
+}
+
+.sectionTitle {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--stng-brand-deep, #182e78);
+}
+
+.equipCard {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 8px 4px 4px;
+  margin-bottom: 12px;
+  background: #fafbfc;
+}
+
+.equipHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 4px;
+}
+
+.equipTitle {
+  font-size: 14px;
+  font-weight: 650;
+  color: #0f172a;
+}
+
+.addBtn {
+  margin: 4px 0 8px;
+  --border-radius: 12px;
+}
+
+.fab {
+  position: static;
+  padding: 8px 12px 24px;
+  z-index: auto;
+}
+
+.req {
+  color: var(--ion-color-danger, #eb445a);
+}
+
+.signPreview {
+  position: relative;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  margin: 8px 0;
+}
+
+.signPreview img {
+  max-width: 100%;
+  max-height: 140px;
+}
+
+.signClear {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.signPad {
+  margin: 8px 0;
+}
+
+.signCanvasWrap {
+  position: relative;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #fff;
+  height: 160px;
+  overflow: hidden;
+}
+
+.signCanvas {
+  width: 100%;
+  height: 160px;
+  touch-action: none;
+  display: block;
+}
+
+.signHint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #94a3b8;
+  pointer-events: none;
+  font-size: 13px;
+}
+
+.signActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.error {
+  color: var(--ion-color-danger, #eb445a);
+  font-size: 12px;
+  padding: 4px 16px 8px;
+}

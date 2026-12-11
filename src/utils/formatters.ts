@@ -34,6 +34,17 @@ export const normalizeAddress = (addr: any): string => {
     return '';
 };
 
+/** Тип объекта по адресу абонента: те же значения, что в акте. */
+export const inferObjectType = (address: unknown): string => {
+  const text = normalizeAddress(address).toLowerCase().replace(/ё/g, 'е');
+  if (!text) return '';
+  if (/(^|[\s,])кв\.?\s*\d/.test(text) || text.includes('квартир')) return 'Квартира';
+  if (text.includes('гараж')) return 'Гараж';
+  if (/бан[яеи]/.test(text)) return 'Баня';
+  if (/(^|[\s,])д\.?\s*\d/.test(text) || /(^|[\s,])дом\b/.test(text)) return 'Жилой дом';
+  return '';
+};
+
 /**
  * Нормализует ФИО или название клиента.
  */

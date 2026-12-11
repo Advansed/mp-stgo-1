@@ -36,6 +36,7 @@ export interface WorkCompletedFormData {
 export interface WorkCompletedActMeta {
   id?: string | number;
   invoice_id: string;
+  lic_id: string;
   act_number: string;
   status?: string;
   title?: string;
@@ -266,6 +267,7 @@ export function buildWorkCompletedSavePayload(
   return {
     id: meta.id,
     invoice_id: meta.invoice_id,
+    lic_id: meta.lic_id,
     type: 'work_completed' as const,
     act_number: meta.act_number,
     act_date: formData.act_date,

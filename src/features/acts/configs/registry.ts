@@ -37,31 +37,14 @@ export const ACT_TEMPLATES_REGISTRY: Record<string, ActTemplateConfig> = {
   actplomb: {
     type: 'actplomb',
     name: 'Акт пломбирования',
+    // Приборы учёта — details.equipments[] (кастомная ActMrrForm), не GenericForm fields
+    // Тип объекта: select Жилой дом/Квартира/Гараж/Баня/Другое (+ свободный ввод)
     fields: [
       ...COMMON_FIELDS_TOP,
 
-      { section: 'Прибор учета (1)', key: 'meter_model', label: 'Модель (после G-)', type: 'string', required: true },
-      { section: 'Прибор учета (1)', key: 'meter_number', label: 'Номер счётчика', type: 'string', required: true },
-      { section: 'Прибор учета (1)', key: 'meter_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор учета (1)', key: 'seal_number', label: 'Номер пломбы', type: 'string' },
-      { section: 'Прибор учета (1)', key: 'note', label: 'Примечания', type: 'textarea' },
-
-      { section: 'Прибор учета (2)', key: 'meter2_model', label: 'Модель (после G-)', type: 'string' },
-      { section: 'Прибор учета (2)', key: 'meter2_number', label: 'Номер счётчика', type: 'string' },
-      { section: 'Прибор учета (2)', key: 'meter2_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор учета (2)', key: 'meter2_seal_number', label: 'Номер пломбы', type: 'string' },
-      { section: 'Прибор учета (2)', key: 'meter2_note', label: 'Примечания', type: 'textarea' },
-
-      { section: 'Прибор учета (3)', key: 'meter3_model', label: 'Модель (после G-)', type: 'string' },
-      { section: 'Прибор учета (3)', key: 'meter3_number', label: 'Номер счётчика', type: 'string' },
-      { section: 'Прибор учета (3)', key: 'meter3_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор учета (3)', key: 'meter3_seal_number', label: 'Номер пломбы', type: 'string' },
-      { section: 'Прибор учета (3)', key: 'meter3_note', label: 'Примечания', type: 'textarea' },
-
-      { section: 'Подписи', key: 'technician_name', label: 'ФИО сотрудника', type: 'string' },
-      { section: 'Подписи', key: 'technician_signature', label: 'Подпись сотрудника', type: 'signature' },
+      { section: 'Подписи', key: 'technician_name', label: 'ФИО представителя поставщика', type: 'string', required: true },
+      { section: 'Подписи', key: 'technician_signature', label: 'Подпись поставщика', type: 'signature' },
       { section: 'Подписи', key: 'owner_signature', label: 'Подпись абонента', type: 'signature' },
-      { section: 'Подписи', key: 'received_date', label: 'Дата получения акта (опционально)', type: 'date' },
     ],
   },
 
@@ -124,33 +107,10 @@ export const ACT_TEMPLATES_REGISTRY: Record<string, ActTemplateConfig> = {
   actmrr: {
     type: 'actmrr',
     name: 'Акт снятия показаний',
+    // Приборы учёта — details.equipments[] (кастомная ActMrrForm), не GenericForm fields
+    // Тип объекта: select Жилой дом/Квартира/Гараж/Баня/Другое (+ свободный ввод)
     fields: [
       ...COMMON_FIELDS_TOP,
-
-      { section: 'Объект', key: 'mr_object', label: 'На объекте (название/тип)', type: 'string', required: true },
-
-      { section: 'Прибор 1', key: 'mr1_model', label: 'Марка/тип', type: 'string', required: true },
-      { section: 'Прибор 1', key: 'mr1_number', label: 'Заводской №', type: 'string', required: true },
-      { section: 'Прибор 1', key: 'mr1_seal', label: 'Пломба (№, цвет)', type: 'string' },
-      { section: 'Прибор 1', key: 'mr1_verify_date', label: 'Поверка от (дата)', type: 'date' },
-      { section: 'Прибор 1', key: 'mr1_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор 1', key: 'mr1_flow', label: 'Направление хода газа', type: 'string' },
-
-      { section: 'Прибор 2', key: 'mr2_model', label: 'Марка/тип', type: 'string' },
-      { section: 'Прибор 2', key: 'mr2_number', label: 'Заводской №', type: 'string' },
-      { section: 'Прибор 2', key: 'mr2_seal', label: 'Пломба (№, цвет)', type: 'string' },
-      { section: 'Прибор 2', key: 'mr2_verify_date', label: 'Поверка от (дата)', type: 'date' },
-      { section: 'Прибор 2', key: 'mr2_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор 2', key: 'mr2_flow', label: 'Направление хода газа', type: 'string' },
-
-      { section: 'Прибор 3', key: 'mr3_model', label: 'Марка/тип', type: 'string' },
-      { section: 'Прибор 3', key: 'mr3_number', label: 'Заводской №', type: 'string' },
-      { section: 'Прибор 3', key: 'mr3_seal', label: 'Пломба (№, цвет)', type: 'string' },
-      { section: 'Прибор 3', key: 'mr3_verify_date', label: 'Поверка от (дата)', type: 'date' },
-      { section: 'Прибор 3', key: 'mr3_reading', label: 'Текущие показания (м³)', type: 'string' },
-      { section: 'Прибор 3', key: 'mr3_flow', label: 'Направление хода газа', type: 'string' },
-
-      { section: 'Заключение', key: 'mr_conclusion', label: 'Заключение', type: 'textarea' },
 
       { section: 'Подписи', key: 'technician_name', label: 'ФИО представителя поставщика', type: 'string', required: true },
       { section: 'Подписи', key: 'technician_signature', label: 'Подпись поставщика', type: 'signature' },

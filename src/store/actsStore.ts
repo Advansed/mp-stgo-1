@@ -28,6 +28,7 @@ const META_KEYS = new Set([
   'id',
   'type',
   'invoice_id',
+  'lic_id',
   'act_number',
   'act_date',
   'created_at',
@@ -62,6 +63,7 @@ const normalizeActPayload = (actData: AnyObj): AnyObj => {
   const id = actData?.id ?? detailsObj?.id;
   const type = actData?.type ?? detailsObj?.type;
   const invoice_id = actData?.invoice_id ?? detailsObj?.invoice_id;
+  const lic_id = actData?.lic_id ?? detailsObj?.lic_id;
   const act_number = actData?.act_number ?? detailsObj?.act_number;
   const act_date = actData?.act_date ?? detailsObj?.act_date;
   const status = actData?.status ?? detailsObj?.status ?? 'draft';
@@ -93,6 +95,7 @@ const normalizeActPayload = (actData: AnyObj): AnyObj => {
     id,
     type,
     invoice_id,
+    lic_id,
     act_number,
     act_date,
 
@@ -111,9 +114,9 @@ interface ActsState {
   currentAct: Act | null;
   loading: boolean;
 
-  loadActs: (token: string, invoiceId: string) => Promise<void>;
-  loadActDetails: (token: string, invoiceId: string, actId: string) => Promise<void>;
-  loadActDraft: (token: string, invoiceId: string, actType: string) => Promise<Act | null>;
+  loadActs: (token: string, invoiceId: string, licId: string) => Promise<void>;
+  loadActDetails: (token: string, invoiceId: string, actId: string, licId: string) => Promise<void>;
+  loadActDraft: (token: string, invoiceId: string, actType: string, licId: string) => Promise<Act | null>;
   saveAct: (token: string, actData: AnyObj) => Promise<Act>;
   clearCurrentAct: () => void;
   setCurrentAct: (act: Act) => void;
@@ -124,30 +127,30 @@ export const useActsStore = create<ActsState>((set, get) => ({
   currentAct: null,
   loading: false,
 
-  loadActs: async (token, invoiceId) => {
+  loadActs: async (token, invoiceId, licId) => {
     set({ loading: true });
     try {
-      const res = await actsApi.getByInvoice(token, invoiceId);
+      const res = await actsApi.getByInvoice(token, invoiceId, licId);
       if (res.success) set({ list: res.data || [] });
     } finally {
       set({ loading: false });
     }
   },
 
-  loadActDetails: async (token, invoiceId, actId) => {
+  loadActDetails: async (token, invoiceId, actId, licId) => {
     set({ loading: true, currentAct: null });
     try {
-      const res = await actsApi.getById(token, invoiceId, actId);
+      const res = await actsApi.getById(token, invoiceId, actId, licId);
       if (res.success) set({ currentAct: res.data });
     } finally {
       set({ loading: false });
     }
   },
 
-  loadActDraft: async (token, invoiceId, actType) => {
+  loadActDraft: async (token, invoiceId, actType, licId) => {
     set({ loading: true, currentAct: null });
     try {
-      const res = await actsApi.getByType(token, invoiceId, actType);
+      const res = await actsApi.getByType(token, invoiceId, actType, licId);
       if (res.success) {
         set({ currentAct: res.data, loading: false });
         return res.data;

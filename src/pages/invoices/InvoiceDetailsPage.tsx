@@ -37,6 +37,7 @@ import { invoicesApi } from '../../api/invoicesApi';
 import { useInvoiceStore } from '../../store/invoiceStore';
 import { useAuthStore } from '../../store/authStore';
 import { useLicsStore } from '../../store/licsStore';
+import { inferObjectType } from '../../utils/formatters';
 import { getLicCode } from '../../utils/licsFormat';
 import {
   formatSum,
@@ -271,6 +272,7 @@ export const InvoiceDetailsPage: React.FC = () => {
   const licView = getLicDisplay(licDetails, licCode);
   const licLabel = hasLic ? licCode : 'Нет';
   const address = invoice.addressText || 'Адрес не указан';
+  const objectType = inferObjectType(invoice.addressText);
   const service = invoice.service || 'Нет описания';
   const status = invoice.status || STATUS_ASSIGNED;
   const statusKind = getStatusKind(status);
@@ -445,6 +447,15 @@ export const InvoiceDetailsPage: React.FC = () => {
                 <div className="inv-row__meta">{clientName}</div>
               </div>
             </div>
+
+            {objectType && (
+              <div className="inv-row">
+                <div className="inv-row__main">
+                  <div className="inv-row__title">Тип объекта</div>
+                  <div className="inv-row__meta">{objectType}</div>
+                </div>
+              </div>
+            )}
 
             <div
               className={`inv-row${hasLic ? ' inv-row--clickable' : ''}`}

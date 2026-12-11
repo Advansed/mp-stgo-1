@@ -65,53 +65,9 @@ export const HTML_MRR   = `<!DOCTYPE html>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <td class="center">1</td>
-        <td>{{MR1_MODEL}}</td>
-        <td>{{MR1_NUMBER}}</td>
-        <td>{{MR1_SEAL}}</td>
-        <td>{{MR1_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR1_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR1_FLOW}}</span>
-        </td>
-      </tr>
-
-      <tr>
-        <td class="center">2</td>
-        <td>{{MR2_MODEL}}</td>
-        <td>{{MR2_NUMBER}}</td>
-        <td>{{MR2_SEAL}}</td>
-        <td>{{MR2_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR2_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR2_FLOW}}</span>
-        </td>
-      </tr>
-
-      <tr>
-        <td class="center">3</td>
-        <td>{{MR3_MODEL}}</td>
-        <td>{{MR3_NUMBER}}</td>
-        <td>{{MR3_SEAL}}</td>
-        <td>{{MR3_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR3_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR3_FLOW}}</span>
-        </td>
-      </tr>
+{{MR_EQUIPMENTS_ROWS}}
     </tbody>
   </table>
-
-  <div class="row">
-    Заключение: <span class="u lg">{{MR_CONCLUSION}}</span>
-  </div>
 
   <div class="sign-row" style="margin-top: 22px;">
     <div>Представитель «Поставщика»</div>
@@ -164,53 +120,9 @@ export const HTML_MRR   = `<!DOCTYPE html>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <td class="center">1</td>
-        <td>{{MR1_MODEL}}</td>
-        <td>{{MR1_NUMBER}}</td>
-        <td>{{MR1_SEAL}}</td>
-        <td>{{MR1_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR1_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR1_FLOW}}</span>
-        </td>
-      </tr>
-
-      <tr>
-        <td class="center">2</td>
-        <td>{{MR2_MODEL}}</td>
-        <td>{{MR2_NUMBER}}</td>
-        <td>{{MR2_SEAL}}</td>
-        <td>{{MR2_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR2_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR2_FLOW}}</span>
-        </td>
-      </tr>
-
-      <tr>
-        <td class="center">3</td>
-        <td>{{MR3_MODEL}}</td>
-        <td>{{MR3_NUMBER}}</td>
-        <td>{{MR3_SEAL}}</td>
-        <td>{{MR3_VERIFY_DATE}}</td>
-      </tr>
-      <tr>
-        <td colspan="5">
-          текущие показания прибора учета составляют <span class="u sm">{{MR3_READING}}</span> м³.
-          Направление хода газа: <span class="u md">{{MR3_FLOW}}</span>
-        </td>
-      </tr>
+{{MR_EQUIPMENTS_ROWS}}
     </tbody>
   </table>
-
-  <div class="row">
-    Заключение: <span class="u lg">{{MR_CONCLUSION}}</span>
-  </div>
 
   <div class="sign-row" style="margin-top: 22px;">
     <div>Представитель «Поставщика»</div>

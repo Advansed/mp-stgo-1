@@ -23,14 +23,16 @@ import { ACT_TEMPLATES } from '../../features/acts/configs/registry';
 import { GenericForm } from '../../features/acts/components/GenericForm';
 import { toDetailsObject } from '../../domain/objects';
 import { normalizeInvoice } from '../../domain/normalizers';
-import { normalizeAddress, normalizeFio } from '../../utils/formatters';
+import { inferObjectType, normalizeAddress, normalizeFio } from '../../utils/formatters';
 import { getLicCode } from '../../utils/licsFormat';
 import {
   applyWorksToWcTo,
   countWcToServiceSlots,
   trimWcToServiceFields,
 } from '../../features/acts/utils/wcToFromWorks';
+import { applyActMrrEquipments } from '../../features/acts/utils/actMrrFromWorks';
 import WorkCompleted, { type WorkCompletedFormHandle } from './WorkCompleted';
+import { ActMrrForm } from './ActMrrForm';
 import { useWorkCompletedActSave } from './useWorkCompletedActSave';
 import { useWorkCompletedInitialValues } from './useWorkCompletedInitialValues';
 import './ActEditPage.css';
@@ -62,6 +64,7 @@ export const ActEditPage: React.FC = () => {
   } = useActsStore();
 
   const invoiceFromStore = useInvoiceStore((s) => s.list.find((i) => String(i.id) === String(id)));
+  const licId = String(invoiceFromStore?.lic_id || '').trim();
   const ensureInvoiceById = useInvoiceStore((s) => s.ensureById);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   const invoiceFetchAttemptedRef = useRef<string | null>(null);
@@ -86,6 +89,7 @@ export const ActEditPage: React.FC = () => {
 
   const template = actType ? ACT_TEMPLATES[actType] : undefined;
   const isWorkCompleted = actType === 'work_completed';
+  const isEquipmentsAct = actType === 'actmrr' || actType === 'actplomb';
   const workCompletedFormRef = useRef<WorkCompletedFormHandle>(null);
 
   // чистим currentAct при уходе
@@ -99,9 +103,9 @@ export const ActEditPage: React.FC = () => {
   // EDIT: грузим акт по id
   useEffect(() => {
     if (isNew) return;
-    if (!token || !id || !actId) return;
-    loadActDetails(token, id, actId);
-  }, [isNew, token, id, actId, loadActDetails]);
+    if (!token || !id || !actId || !licId) return;
+    loadActDetails(token, id, actId, licId);
+  }, [isNew, token, id, actId, licId, loadActDetails]);
 
   // NEW: просим черновик с сервера (чтобы сервер выдал act_number)
   const draftRequestedRef = useRef(false);
@@ -111,13 +115,13 @@ export const ActEditPage: React.FC = () => {
       return;
     }
     if (draftRequestedRef.current) return;
-    if (!token || !id || !actType) return;
+    if (!token || !id || !actType || !licId) return;
 
     draftRequestedRef.current = true;
-    loadActDraft(token, id, actType).catch(() => {
+    loadActDraft(token, id, actType, licId).catch(() => {
       // ошибку покажем ниже через UI
     });
-  }, [isNew, token, id, actType, loadActDraft]);
+  }, [isNew, token, id, actType, licId, loadActDraft]);
 
   useEffect(() => {
     if (!token || !id || invoiceFromStore) return;
@@ -171,9 +175,16 @@ export const ActEditPage: React.FC = () => {
         technician_name:
           currentAct.technician_name || details.technician_name || technicianName || '',
       };
+      if (!String(merged.object_type || '').trim()) {
+        const inferred = inferObjectType(merged.object_address);
+        if (inferred) merged.object_type = inferred;
+      }
 
       if (actType === 'work_completed_to') {
         merged = applyWorksToWcTo(merged, cleanInvoice);
+      }
+      if (actType === 'actmrr' || actType === 'actplomb') {
+        merged = applyActMrrEquipments(merged, cleanInvoice, licObj);
       }
       return merged;
     }
@@ -204,6 +215,10 @@ export const ActEditPage: React.FC = () => {
       technician_name: draft.technician_name || d.technician_name || technicianName || '',
       request_text: draft.request_text || d.request_text || cleanInvoice?.service || '',
     };
+    if (!String(merged.object_type || '').trim()) {
+      const inferred = inferObjectType(merged.object_address);
+      if (inferred) merged.object_type = inferred;
+    }
 
     // Автоподстановка пломбы, если в форме есть нужные ключи и поле пустое
     if (sealFromLic) {
@@ -218,9 +233,12 @@ export const ActEditPage: React.FC = () => {
     if (actType === 'work_completed_to') {
       merged = applyWorksToWcTo(merged, cleanInvoice);
     }
+    if (actType === 'actmrr' || actType === 'actplomb') {
+      merged = applyActMrrEquipments(merged, cleanInvoice, licObj);
+    }
 
     return merged;
-  }, [isNew, currentAct, cleanInvoice, actType, technicianName, sealFromLic, template]);
+  }, [isNew, currentAct, cleanInvoice, actType, technicianName, sealFromLic, template, licObj]);
 
   const formTemplate = useMemo(() => {
     if (!template) return undefined;
@@ -241,12 +259,13 @@ export const ActEditPage: React.FC = () => {
     return {
       id: currentAct.id,
       invoice_id: id,
+      lic_id: licId,
       act_number: currentAct.act_number,
       status: currentAct.status || 'draft',
       title: template?.name || 'Акт выполненных работ',
       document_scan_path: currentAct.document_scan_path || '',
     };
-  }, [isWorkCompleted, currentAct, id, template]);
+  }, [isWorkCompleted, currentAct, id, licId, template]);
 
   const {
     save: saveWorkCompleted,
@@ -275,6 +294,7 @@ export const ActEditPage: React.FC = () => {
     const payload = {
       ...data,
       invoice_id: id,
+      lic_id: licId,
       type: actType,
       id: realId,
       // на всякий — details всегда полный объект формы
@@ -375,7 +395,7 @@ export const ActEditPage: React.FC = () => {
               onClick={() => {
                 if (!token) return;
                 draftRequestedRef.current = false;
-                loadActDraft(token, id, actType);
+                loadActDraft(token, id, actType, licId);
               }}
             >
               Повторить
@@ -424,6 +444,14 @@ export const ActEditPage: React.FC = () => {
               </IonButton>
             </div>
           </>
+        ) : isEquipmentsAct ? (
+          <div className="actEditBody">
+            <ActMrrForm
+              key={String(currentAct?.id || initialData?.act_number || (isNew ? actType : actId) || 'mrr')}
+              initialData={initialData || {}}
+              onSave={handleSave}
+            />
+          </div>
         ) : (
           <div className="actEditBody">
             <GenericForm

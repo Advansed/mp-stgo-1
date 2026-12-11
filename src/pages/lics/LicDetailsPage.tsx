@@ -24,6 +24,7 @@ import {
 import { useAuthStore } from '../../store/authStore';
 import { useLicsStore } from '../../store/licsStore';
 import { pickArray } from '../../domain/objects';
+import { inferObjectType } from '../../utils/formatters';
 import { formatAddress, formatSum, getDebtStatus, getLicCode, getTotalDebt } from '../../utils/licsFormat';
 import './LicDetailsPage.css';
 
@@ -57,6 +58,106 @@ const formatDate = (dateString: any): string => {
 
 const isTruthyFlag = (value: any): boolean =>
   value === true || value === 'true' || value === 1 || value === '1' || value === 'Y' || value === 'y';
+
+type CounterField = { label: string; value: string };
+
+const COUNTER_FIELD_DEFS: { label: string; keys: string[]; format?: 'reading' | 'date' }[] = [
+  { label: 'Тип', keys: ['tip', 'type', 'kind'] },
+  { label: 'Номер', keys: ['number', 'num', 'serial', 'counter'] },
+  {
+    label: 'Показания',
+    keys: ['predIndice', 'pred_indice', 'indice', 'indication', 'reading', 'value'],
+    format: 'reading',
+  },
+  { label: 'Период показаний', keys: ['predPeriod', 'pred_period', 'period'], format: 'date' },
+  {
+    label: 'Дата поверки',
+    keys: ['poverka_date', 'verify_date', 'verifyDate', 'verification_date', 'check_date'],
+    format: 'date',
+  },
+  { label: 'Пломба', keys: ['seal', 'seal_number', 'sealNumber'] },
+  { label: 'Дата пломбы', keys: ['seal_date', 'sealDate'], format: 'date' },
+  { label: 'Ход газа', keys: ['flow', 'direction', 'gas_flow', 'gasFlow'] },
+  { label: 'Место установки', keys: ['place', 'location', 'room', 'position'] },
+  { label: 'Модель', keys: ['model'] },
+  { label: 'Марка', keys: ['brand', 'mark', 'manufacturer'] },
+];
+
+const COUNTER_HIDDEN_KEYS = new Set([
+  'counterid',
+  'id',
+  'lc',
+  'name',
+  'title',
+  'code',
+  'p_text',
+  'ptext',
+  'p_data',
+  'pdata',
+  'poverka',
+  'poverka_state',
+  'poverkastate',
+]);
+
+const isPoverkaStatus = (value: unknown): boolean => {
+  if (typeof value === 'number' && Number.isFinite(value)) return true;
+  return typeof value === 'string' && /^\d+$/.test(value.trim());
+};
+
+const poverkaStatus = (
+  value: unknown
+): { text: string; tone: 'success' | 'warning' | 'danger' } | null => {
+  if (!isPoverkaStatus(value)) return null;
+  const n = Number(value);
+  if (n === 0) return { text: 'поверка в срок', tone: 'success' };
+  if (n === 1 || n === 3) return { text: 'поверка истекает', tone: 'warning' };
+  if (n === 2) return { text: 'поверка истекла', tone: 'danger' };
+  return null;
+};
+
+const formatReading = (value: unknown): string => {
+  const raw = safeString(value);
+  if (!raw) return '';
+  if (/[a-zA-Zа-яА-Я³]/.test(raw)) return raw;
+  const n = typeof value === 'number' ? value : Number(raw.replace(/\s/g, '').replace(',', '.'));
+  if (!Number.isFinite(n)) return raw;
+  return `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 }).format(n)} м³`;
+};
+
+const formatCounterValue = (value: unknown, format?: 'reading' | 'date'): string => {
+  if (format === 'date') return formatDate(value);
+  if (format === 'reading') return formatReading(value);
+  return safeString(value);
+};
+
+/** Все заполненные поля прибора: известные подписи и прочие скалярные значения с сервера. */
+const counterDetailFields = (c: Record<string, unknown>): CounterField[] => {
+  const used = new Set<string>();
+  const rows: CounterField[] = [];
+
+  for (const def of COUNTER_FIELD_DEFS) {
+    let picked: unknown;
+    for (const key of def.keys) {
+      used.add(key.toLowerCase());
+      if (picked !== undefined) continue;
+      const text = safeString(c[key]);
+      if (text) picked = c[key];
+    }
+    const value = formatCounterValue(picked, def.format);
+    if (value) rows.push({ label: def.label, value });
+  }
+
+  for (const [key, raw] of Object.entries(c)) {
+    const norm = key.toLowerCase();
+    if (used.has(norm) || COUNTER_HIDDEN_KEYS.has(norm)) continue;
+    if (raw !== null && typeof raw === 'object') continue;
+    const value = safeString(raw);
+    if (!value) continue;
+    rows.push({ label: key, value });
+  }
+
+  return rows;
+};
 
 const Section: React.FC<{
   title: string;
@@ -225,6 +326,7 @@ export const LicDetailsPage: React.FC = () => {
   const plot = safeString(lic?.plot);
   const addressRaw = lic?.address_go ?? lic?.address;
   const address = formatAddress(addressRaw) || safeString(addressRaw) || 'Не указан';
+  const objectType = inferObjectType(addressRaw);
 
   const debts = pickArray(lic, ['debts', 'debt', 'balances']);
   const counters = pickArray(lic, ['counters', 'meters', 'pu']);
@@ -273,6 +375,15 @@ export const LicDetailsPage: React.FC = () => {
                 <div className="lic-row__meta">{name}</div>
               </div>
             </div>
+
+            {objectType && (
+              <div className="lic-row lic-row--compact">
+                <div className="lic-row__main">
+                  <div className="lic-row__title lic-row__title--compact">Тип объекта</div>
+                  <div className="lic-row__meta">{objectType}</div>
+                </div>
+              </div>
+            )}
 
             <div className="lic-row lic-row--compact">
               <div className="lic-row__main">
@@ -353,34 +464,38 @@ export const LicDetailsPage: React.FC = () => {
             {counters.length === 0 ? (
               <EmptyHint />
             ) : (
-              counters.map((c: any, i: number) => {
-                const cCode = safeString(c?.code ?? c?.number ?? c?.counter);
-                const cTip = safeString(c?.tip ?? c?.type);
-                const cName = safeString(c?.name ?? c?.title) || 'Счетчик';
-                const seal = safeString(c?.seal);
-                const sealDate = formatDate(c?.seal_date ?? c?.sealDate);
-                const indice = safeString(c?.indice ?? c?.value ?? c?.indication);
-                const period = safeString(c?.period ?? c?.date);
+              counters.map((raw: any, i: number) => {
+                const c = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+                const cName = safeString(c.name ?? c.title) || 'Счетчик';
+                const status = poverkaStatus(c.poverka_state);
+                const note = safeString(c.p_text ?? c.pText);
+                const fields = counterDetailFields(c);
 
                 return (
-                  <div className="lic-row lic-row--compact" key={i}>
-                    <div className="lic-row__main">
-                      <div className="lic-row__title lic-row__title--compact">{cName}</div>
-                      <div className="lic-row__meta">
-                        {cTip ? `${cTip} · ` : ''}
-                        {cCode ? `№ ${cCode}` : '№ не указан'}
-                      </div>
-                      {(seal || sealDate) && (
-                        <div className="lic-row__meta">
-                          Пломба: {seal || '—'}
-                          {sealDate ? ` (${sealDate})` : ''}
-                        </div>
+                  <div className="lic-counter" key={safeString(c.counterId ?? c.id) || i}>
+                    <div className="lic-counter__head">
+                      <div className="lic-row__title">{cName}</div>
+                      {status && (
+                        <span className={`lic-chip lic-chip--${status.tone}`}>{status.text}</span>
                       )}
-                      {period && <div className="lic-row__meta">Период: {period}</div>}
                     </div>
-                    {indice && (
-                      <div className="lic-row__aside">
-                        <span className="lic-row__value">{indice}</span>
+                    {fields.length > 0 && (
+                      <div className="lic-counter__grid">
+                        {fields.map((field) => (
+                          <React.Fragment key={field.label}>
+                            <div className="lic-counter__label">{field.label}</div>
+                            <div className="lic-counter__value">{field.value}</div>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    )}
+                    {note && (
+                      <div
+                        className={`lic-counter__note${
+                          status && status.tone !== 'success' ? ' lic-counter__note--warn' : ''
+                        }`}
+                      >
+                        {note}
                       </div>
                     )}
                   </div>

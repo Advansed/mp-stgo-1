@@ -3,16 +3,16 @@ import { API_METHODS } from './endpoints';
 import type { Act } from '../domain/types';
 
 export const actsApi = {
-  getByInvoice: async (token: string, invoiceId: string) => {
-    return await post<Act[]>(API_METHODS.GET_ACTS, { token, invoice_id: invoiceId });
+  getByInvoice: async (token: string, invoiceId: string, licId: string) => {
+    return await post<Act[]>(API_METHODS.GET_ACTS, { token, invoice_id: invoiceId, lic_id: licId });
   },
 
-  getById: async (token: string, invoiceId: string, actId: string) => {
-    return await post<Act>(API_METHODS.GET_ACT, { token, invoice_id: invoiceId, act_id: actId });
+  getById: async (token: string, invoiceId: string, actId: string, licId: string) => {
+    return await post<Act>(API_METHODS.GET_ACT, { token, invoice_id: invoiceId, act_id: actId, lic_id: licId });
   },
 
-  getByType: async (token: string, invoiceId: string, actType: string) => {
-    return await post<Act>(API_METHODS.GET_ACT, { token, invoice_id: invoiceId, act_type: actType });
+  getByType: async (token: string, invoiceId: string, actType: string, licId: string) => {
+    return await post<Act>(API_METHODS.GET_ACT, { token, invoice_id: invoiceId, act_type: actType, lic_id: licId });
   },
 
   save: async (token: string, actData: Record<string, unknown>) => {

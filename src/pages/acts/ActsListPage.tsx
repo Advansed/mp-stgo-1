@@ -34,6 +34,8 @@ export const ActsListPage: React.FC = () => {
   const token = useAuthStore((s) => s.token);
   const { list, loading, loadActs } = useActsStore();
   const loadInvoices = useInvoiceStore((s) => s.loadInvoices);
+  const invoice = useInvoiceStore((s) => s.list.find((item) => String(item.id) === String(id)));
+  const licId = String(invoice?.lic_id || '').trim();
 
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
@@ -44,18 +46,22 @@ export const ActsListPage: React.FC = () => {
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const actTemplates = useMemo(() => {
-    const allowed = new Set(['work_completed_to', 'work_completed']);
+    const allowed = new Set(['work_completed_to', 'work_completed', 'actplomb', 'actmrr']);
     const all = Object.values(ACT_TEMPLATES).filter((t) => allowed.has(t.type));
     return [
-      ...['work_completed_to', 'work_completed']
+      ...['work_completed_to', 'work_completed', 'actplomb', 'actmrr']
         .map((type) => all.find((t) => t.type === type))
         .filter(Boolean),
     ] as typeof all;
   }, []);
 
   useEffect(() => {
-    if (token && id) loadActs(token, id);
-  }, [token, id, loadActs]);
+    if (token && id && !invoice) loadInvoices(token);
+  }, [token, id, invoice, loadInvoices]);
+
+  useEffect(() => {
+    if (token && id && licId) loadActs(token, id, licId);
+  }, [token, id, licId, loadActs]);
 
   const openCompleteModal = () => {
     setCompleteText('');

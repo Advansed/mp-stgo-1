@@ -60,6 +60,7 @@ export const HTML_PLOMB = `<!DOCTYPE html>
 
   <div class="info">
     Дан(а) ФИО: <span class="u xl">{{OWNER_NAME}}</span><br/>
+    на объекте: <span class="u md">{{MR_OBJECT}}</span><br/>
     По адресу: <span class="u xl">{{OBJECT_ADDRESS}}</span>
   </div>
 
@@ -67,29 +68,7 @@ export const HTML_PLOMB = `<!DOCTYPE html>
     Прибор учета расхода газа опломбирован:
   </div>
 
-  <div class="line">
-    1. G- <span class="u sm">{{M1_MODEL}}</span> № сч <span class="u md">{{M1_NUMBER}}</span>
-    пломба № <span class="u md">{{M1_SEAL_NUMBER}}</span> примечания <span class="u lg">{{M1_NOTE}}</span>
-  </div>
-  <div class="line indent">
-    текущие показания прибора учета газа <span class="u sm">{{M1_READING}}</span> м³
-  </div>
-
-  <div class="line">
-    2. G- <span class="u sm">{{M2_MODEL}}</span> № сч <span class="u md">{{M2_NUMBER}}</span>
-    пломба № <span class="u md">{{M2_SEAL_NUMBER}}</span> примечания <span class="u lg">{{M2_NOTE}}</span>
-  </div>
-  <div class="line indent">
-    текущие показания прибора учета газа <span class="u sm">{{M2_READING}}</span> м³
-  </div>
-
-  <div class="line">
-    3. G- <span class="u sm">{{M3_MODEL}}</span> № сч <span class="u md">{{M3_NUMBER}}</span>
-    пломба № <span class="u md">{{M3_SEAL_NUMBER}}</span> примечания <span class="u lg">{{M3_NOTE}}</span>
-  </div>
-  <div class="line indent">
-    текущие показания прибора учета газа <span class="u sm">{{M3_READING}}</span> м³
-  </div>
+{{PLOMB_EQUIPMENTS}}
 
   <div class="sign-row" style="margin-top: 34px;">
     <div class="sign-label">УСД АО «Сахатранснефтегаз»</div>

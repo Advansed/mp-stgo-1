@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'io.ionic.starter',
+  appId: 'mi.stgo.stng',
   appName: 'mp-stgo',
   webDir: 'dist',
   android: {

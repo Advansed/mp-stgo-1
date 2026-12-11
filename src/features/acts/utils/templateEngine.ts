@@ -1,4 +1,8 @@
 import { normalizeAddress as formatAddress } from '../../../utils/formatters';
+import {
+  buildActMrrEquipments,
+  type ActMrrEquipment,
+} from './actMrrFromWorks';
 
 const MONTHS_GEN = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
@@ -45,6 +49,14 @@ const safeStr = (v: any, fallback = '________________') => {
   return t.length ? t : fallback;
 };
 
+function printedObjectType(d: Record<string, any>): string {
+  const type = String(d.object_type ?? '').trim();
+  const other = String(d.object_type_other ?? '').trim();
+  const legacy = String(d.mr_object ?? '').trim();
+  if (type === 'Другое') return safeStr(other || legacy);
+  return safeStr(type || legacy);
+}
+
 const formatSign = (sign: any) => {
   const dataUrl = sign && sign.dataUrl ? sign.dataUrl : sign;
   if (typeof dataUrl === 'string' && dataUrl.startsWith('data:') && dataUrl.length > 32) {
@@ -76,6 +88,64 @@ const formatMoney = (n: number | null): string => {
 const cell = (v: any): string => {
   const s = v === null || v === undefined ? '' : String(v).trim();
   return s;
+};
+
+const escapeHtml = (v: any): string =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const blankOr = (v: string, fallback = '________________') => (v.trim() ? escapeHtml(v) : fallback);
+
+const buildMrrEquipmentsRowsHtml = (equipments: ActMrrEquipment[]): string => {
+  if (!equipments.length) {
+    return `
+      <tr>
+        <td class="center" colspan="5">Приборы не указаны</td>
+      </tr>`;
+  }
+
+  return equipments
+    .map((eq, idx) => {
+      const verify = eq.verify_date ? formatDateSmart(eq.verify_date).full : blankOr(eq.verify_date);
+      return `
+      <tr>
+        <td class="center">${idx + 1}</td>
+        <td>${blankOr(eq.model)}</td>
+        <td>${blankOr(eq.number)}</td>
+        <td>${blankOr(eq.seal)}</td>
+        <td>${verify}</td>
+      </tr>
+      <tr>
+        <td colspan="5">
+          текущие показания прибора учета составляют <span class="u sm">${blankOr(eq.amount)}</span> м³.
+          Направление хода газа: <span class="u md">${blankOr(eq.flow)}</span><br/>
+          Заключение: <span class="u lg">${blankOr(eq.conclusion)}</span>
+        </td>
+      </tr>`;
+    })
+    .join('\n');
+};
+
+const buildPlombEquipmentsHtml = (equipments: ActMrrEquipment[]): string => {
+  if (!equipments.length) {
+    return `<div class="line">Приборы не указаны</div>`;
+  }
+
+  return equipments
+    .map(
+      (eq, idx) => `
+  <div class="line">
+    ${idx + 1}. G- <span class="u sm">${blankOr(eq.model)}</span> № сч <span class="u md">${blankOr(eq.number)}</span>
+    пломба № <span class="u md">${blankOr(eq.seal)}</span> примечания <span class="u lg">${blankOr(eq.conclusion)}</span>
+  </div>
+  <div class="line indent">
+    текущие показания прибора учета газа <span class="u sm">${blankOr(eq.amount)}</span> м³
+  </div>`
+    )
+    .join('\n');
 };
 
 const isDone = (v: any): boolean => {
@@ -177,7 +247,7 @@ export const fillActTemplate = async (htmlTemplate: string, act: any) => {
 
     '{{OWNER_NAME}}': safeStr(d.owner_name || common.owner_name),
     '{{OWNER_PHONE}}': safeStr(d.owner_phone || common.owner_phone),
-    '{{OBJECT_TYPE}}': safeStr(d.object_type),
+    '{{OBJECT_TYPE}}': printedObjectType(d),
     '{{OBJECT_ADDRESS}}': normalizeAddress(d.object_address || d.address || d.object),
     '{{PERSONAL_ACCOUNT}}': personalAccount,
 
@@ -223,7 +293,7 @@ export const fillActTemplate = async (htmlTemplate: string, act: any) => {
     '{{MI_INSTALL_WORK_PRICE}}': safeStr(d.mi_install_work_price),
     '{{MI_TOTAL_PRICE}}': safeStr(d.mi_total_price),
 
-    // MR (снятие показаний)
+    // MR (снятие показаний) — legacy keys
     '{{MR_PERSON}}': safeStr(d.mr_person || d.owner_name),
     '{{MR_ADDRESS}}': normalizeAddress(d.mr_address || d.object_address),
     '{{MR_PHONE}}': safeStr(d.mr_phone || d.owner_phone),
@@ -235,24 +305,49 @@ export const fillActTemplate = async (htmlTemplate: string, act: any) => {
     '{{MR_RESULT}}': safeStr(d.mr_result),
     '{{MR_NOTE}}': safeStr(d.mr_note),
 
-    // Пломбирование (3 счетчика)
-    '{{M1_MODEL}}': safeStr(d.m1_model),
-    '{{M1_NUMBER}}': safeStr(d.m1_number),
-    '{{M1_SEAL_NUMBER}}': safeStr(d.m1_seal_number),
-    '{{M1_NOTE}}': safeStr(d.m1_note),
-    '{{M1_READING}}': safeStr(d.m1_reading),
+    // MRR (акт снятия показаний) — details.equipments[] (+ fallback mr1_*)
+    '{{MR_OBJECT}}': printedObjectType(d),
+    '{{MR_EQUIPMENTS_ROWS}}': buildMrrEquipmentsRowsHtml(buildActMrrEquipments(d)),
+    // legacy placeholders (пустые, если шаблон ещё старый)
+    '{{MR_CONCLUSION}}': '',
+    '{{MR1_MODEL}}': '',
+    '{{MR1_NUMBER}}': '',
+    '{{MR1_SEAL}}': '',
+    '{{MR1_VERIFY_DATE}}': '',
+    '{{MR1_READING}}': '',
+    '{{MR1_FLOW}}': '',
+    '{{MR2_MODEL}}': '',
+    '{{MR2_NUMBER}}': '',
+    '{{MR2_SEAL}}': '',
+    '{{MR2_VERIFY_DATE}}': '',
+    '{{MR2_READING}}': '',
+    '{{MR2_FLOW}}': '',
+    '{{MR3_MODEL}}': '',
+    '{{MR3_NUMBER}}': '',
+    '{{MR3_SEAL}}': '',
+    '{{MR3_VERIFY_DATE}}': '',
+    '{{MR3_READING}}': '',
+    '{{MR3_FLOW}}': '',
 
-    '{{M2_MODEL}}': safeStr(d.m2_model),
-    '{{M2_NUMBER}}': safeStr(d.m2_number),
-    '{{M2_SEAL_NUMBER}}': safeStr(d.m2_seal_number),
-    '{{M2_NOTE}}': safeStr(d.m2_note),
-    '{{M2_READING}}': safeStr(d.m2_reading),
+    // Пломбирование — details.equipments[] (+ fallback meter_* / meter2_* / meter3_*)
+    '{{PLOMB_EQUIPMENTS}}': buildPlombEquipmentsHtml(buildActMrrEquipments(d)),
+    '{{M1_MODEL}}': safeStr(d.meter_model || d.m1_model),
+    '{{M1_NUMBER}}': safeStr(d.meter_number || d.m1_number),
+    '{{M1_SEAL_NUMBER}}': safeStr(d.seal_number || d.m1_seal_number),
+    '{{M1_NOTE}}': safeStr(d.note || d.m1_note),
+    '{{M1_READING}}': safeStr(d.meter_reading || d.m1_reading),
 
-    '{{M3_MODEL}}': safeStr(d.m3_model),
-    '{{M3_NUMBER}}': safeStr(d.m3_number),
-    '{{M3_SEAL_NUMBER}}': safeStr(d.m3_seal_number),
-    '{{M3_NOTE}}': safeStr(d.m3_note),
-    '{{M3_READING}}': safeStr(d.m3_reading),
+    '{{M2_MODEL}}': safeStr(d.meter2_model || d.m2_model),
+    '{{M2_NUMBER}}': safeStr(d.meter2_number || d.m2_number),
+    '{{M2_SEAL_NUMBER}}': safeStr(d.meter2_seal_number || d.m2_seal_number),
+    '{{M2_NOTE}}': safeStr(d.meter2_note || d.m2_note),
+    '{{M2_READING}}': safeStr(d.meter2_reading || d.m2_reading),
+
+    '{{M3_MODEL}}': safeStr(d.meter3_model || d.m3_model),
+    '{{M3_NUMBER}}': safeStr(d.meter3_number || d.m3_number),
+    '{{M3_SEAL_NUMBER}}': safeStr(d.meter3_seal_number || d.m3_seal_number),
+    '{{M3_NOTE}}': safeStr(d.meter3_note || d.m3_note),
+    '{{M3_READING}}': safeStr(d.meter3_reading || d.m3_reading),
 
     '{{RECEIVED_DATE}}': safeStr(d.received_date || d.act_date),
 
