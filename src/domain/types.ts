@@ -6,6 +6,7 @@ export interface Invoice {
   date?: string;
   status?: InvoiceStatus;
   service?: string;
+  work_type?: string;
   phone?: string;
   lic?: string;
   client_name?: string;

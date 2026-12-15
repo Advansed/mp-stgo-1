@@ -16,17 +16,19 @@
 }
 
 .actsCard {
-  --background: white;
+  --background: #fff;
   --border-radius: 12px;
   margin-bottom: 12px;
-  box-shadow: var(--stng-shadow-card);
-  border: 1px solid var(--stng-border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border: none;
   overflow: hidden;
   position: relative;
 }
 
 .actsCard::part(native) {
   padding-inline-start: 16px;
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
 }
 
 .actsCardIcon {

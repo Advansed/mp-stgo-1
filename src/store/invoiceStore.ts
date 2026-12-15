@@ -6,9 +6,12 @@ import type { Invoice } from '../domain/types';
 
 interface InvoiceState {
   list: Invoice[];
+  history: Invoice[];
   loading: boolean;
+  historyLoading: boolean;
 
   loadInvoices: (token: string) => Promise<void>;
+  loadHistory: (token: string) => Promise<void>;
   ensureById: (token: string, id: string) => Promise<Invoice | null>;
   updateInvoiceAddress: (token: string, id: string, newAddress: string) => Promise<boolean>;
   setInvoiceStatus: (
@@ -21,7 +24,9 @@ interface InvoiceState {
 
 export const useInvoiceStore = create<InvoiceState>((set, get) => ({
   list: [],
+  history: [],
   loading: false,
+  historyLoading: false,
 
   loadInvoices: async (token) => {
     set({ loading: true });
@@ -35,11 +40,28 @@ export const useInvoiceStore = create<InvoiceState>((set, get) => ({
     }
   },
 
+  loadHistory: async (token) => {
+    set({ historyLoading: true });
+    try {
+      const data = await invoicesApi.fetchHistory(token);
+      set({ history: data });
+    } catch (e) {
+      console.error(e);
+    } finally {
+      set({ historyLoading: false });
+    }
+  },
+
   ensureById: async (token, id) => {
-    const found = get().list.find((inv) => String(inv.id) === String(id));
-    if (found) return found;
+    const cached =
+      get().list.find((inv) => String(inv.id) === String(id)) ||
+      get().history.find((inv) => String(inv.id) === String(id));
+    if (cached) return cached;
     await get().loadInvoices(token);
-    return get().list.find((inv) => String(inv.id) === String(id)) || null;
+    const active = get().list.find((inv) => String(inv.id) === String(id));
+    if (active) return active;
+    await get().loadHistory(token);
+    return get().history.find((inv) => String(inv.id) === String(id)) || null;
   },
 
   updateInvoiceAddress: async (token, id, newAddress) => {

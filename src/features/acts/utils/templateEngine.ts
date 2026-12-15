@@ -153,6 +153,61 @@ const isDone = (v: any): boolean => {
   return s === 'да' || s === 'yes' || s === 'true' || s === '1' || v === true;
 };
 
+type RequestPrintService = { name: string; unit: string; qty: unknown; price: unknown; done: unknown };
+
+function requestServiceRows(src: Record<string, any>): RequestPrintService[] {
+  if (Array.isArray(src.services)) {
+    return src.services
+      .map((raw: any) => ({
+        name: cell(raw?.work ?? raw?.name ?? raw?.service),
+        unit: cell(raw?.unit) || 'операция',
+        qty: raw?.amount ?? raw?.qty,
+        price: raw?.price,
+        done: raw?.done,
+      }))
+      .filter((row: RequestPrintService) => row.name);
+  }
+  const rows: RequestPrintService[] = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const name = cell(src[`svc${i}_name`]);
+    if (!name) continue;
+    rows.push({
+      name,
+      unit: cell(src[`svc${i}_unit`]) || 'операция',
+      qty: src[`svc${i}_qty`],
+      price: src[`svc${i}_price`],
+      done: src[`svc${i}_done`],
+    });
+  }
+  return rows;
+}
+
+function requestEquipmentRows(src: Record<string, any>): string {
+  if (Array.isArray(src.lic_equipments)) {
+    if (!src.lic_equipments.length) {
+      return '<tr><td colspan="2">Оборудование не найдено</td></tr>';
+    }
+    return src.lic_equipments
+      .map((raw: any) => {
+        const name = cell(raw?.name ?? raw?.equipment ?? raw?.model);
+        const qty = cell(raw?.qty ?? raw?.amount ?? raw?.quantity);
+        return `<tr><td>${escapeHtml(name || 'Оборудование')}</td><td class="qty">${escapeHtml(qty)}</td></tr>`;
+      })
+      .join('\n');
+  }
+  const legacy = [
+    ['Котел', src.eq_boiler_mark, src.eq_boiler_qty],
+    ['Плита', src.eq_stove_mark, src.eq_stove_qty],
+    ['Конвектор', src.eq_convector_mark, src.eq_convector_qty],
+    ['Подводящий газопровод', src.eq_pipe_mark, src.eq_pipe_qty],
+    ['Другое', src.eq_other_mark, src.eq_other_qty],
+  ].filter(([, mark, qty]) => cell(mark) || cell(qty));
+  if (!legacy.length) return '<tr><td colspan="2">Оборудование не найдено</td></tr>';
+  return legacy
+    .map(([title, mark, qty]) => `<tr><td>${escapeHtml(cell(mark) ? `${title}: ${cell(mark)}` : String(title))}</td><td class="qty">${escapeHtml(cell(qty))}</td></tr>`)
+    .join('\n');
+}
+
 const UNITS_M = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
 const UNITS_F = ['', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
 const TEENS = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать'];
@@ -388,35 +443,32 @@ export const fillActTemplate = async (htmlTemplate: string, act: any) => {
   replacements['{{TO_HOUSE}}'] = cell(src.house || (typeof src.object_address === 'object' ? src.object_address?.house : ''));
   replacements['{{TO_APT}}'] = cell(src.apartment || src.flat || (typeof src.object_address === 'object' ? src.object_address?.flat : ''));
   replacements['{{TO_CONTRACT}}'] = safeStr(src.contract || '');
-  replacements['{{TO_EQ_BOILER_MARK}}'] = cell(src.eq_boiler_mark);
-  replacements['{{TO_EQ_BOILER_QTY}}'] = cell(src.eq_boiler_qty);
-  replacements['{{TO_EQ_STOVE_MARK}}'] = cell(src.eq_stove_mark);
-  replacements['{{TO_EQ_STOVE_QTY}}'] = cell(src.eq_stove_qty);
-  replacements['{{TO_EQ_CONV_MARK}}'] = cell(src.eq_convector_mark);
-  replacements['{{TO_EQ_CONV_QTY}}'] = cell(src.eq_convector_qty);
-  replacements['{{TO_EQ_PIPE_MARK}}'] = cell(src.eq_pipe_mark);
-  replacements['{{TO_EQ_PIPE_QTY}}'] = cell(src.eq_pipe_qty);
-  replacements['{{TO_EQ_OTHER_MARK}}'] = cell(src.eq_other_mark);
-  replacements['{{TO_EQ_OTHER_QTY}}'] = cell(src.eq_other_qty);
-
+  const serviceRows = requestServiceRows(src);
   let toTotal = 0;
   let toHasSum = false;
-  for (let i = 1; i <= 5; i++) {
-    const name = cell(src[`svc${i}_name`]);
-    const qty = parseNum(src[`svc${i}_qty`]);
-    const price = parseNum(src[`svc${i}_price`]);
-    const sum = name && qty !== null && price !== null ? qty * price : null;
-    if (sum !== null) {
-      toTotal += sum;
-      toHasSum = true;
-    }
-    replacements[`{{TO_SVC${i}_NAME}}`] = name;
-    replacements[`{{TO_SVC${i}_UNIT}}`] = name ? (cell(src[`svc${i}_unit`]) || 'операция') : '';
-    replacements[`{{TO_SVC${i}_QTY}}`] = qty === null ? '' : String(qty);
-    replacements[`{{TO_SVC${i}_PRICE}}`] = formatMoney(price);
-    replacements[`{{TO_SVC${i}_SUM}}`] = formatMoney(sum);
-    replacements[`{{TO_SVC${i}_DONE}}`] = name && isDone(src[`svc${i}_done`]) ? 'V' : '';
-  }
+  replacements['{{TO_SERVICE_ROWS}}'] = serviceRows.length
+    ? serviceRows
+        .map((row, index) => {
+          const qty = parseNum(row.qty);
+          const price = parseNum(row.price);
+          const sum = row.name && qty !== null && price !== null ? qty * price : null;
+          if (sum !== null) {
+            toTotal += sum;
+            toHasSum = true;
+          }
+          return `<tr>
+      <td class="num">${index + 1}</td><td></td>
+      <td>${escapeHtml(row.name)}</td>
+      <td class="unit">${escapeHtml(row.name ? row.unit || 'операция' : '')}</td>
+      <td class="qty">${qty === null ? '' : escapeHtml(String(qty))}</td>
+      <td class="money">${formatMoney(price)}</td>
+      <td class="money">${formatMoney(sum)}</td>
+      <td class="done">${row.name && isDone(row.done) ? 'V' : ''}</td>
+    </tr>`;
+        })
+        .join('\n')
+    : `<tr><td class="num"></td><td></td><td></td><td class="unit"></td><td class="qty"></td><td class="money"></td><td class="money"></td><td class="done"></td></tr>`;
+  replacements['{{TO_EQUIPMENT_ROWS}}'] = requestEquipmentRows(src);
   const toRub = Math.floor(toTotal);
   const toKop = Math.round((toTotal - toRub) * 100) % 100;
   replacements['{{TO_TOTAL}}'] = toHasSum ? formatMoney(toTotal) : '';

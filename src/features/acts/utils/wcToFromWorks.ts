@@ -41,7 +41,26 @@ export function applyWorksToWcTo(
     str(next[`svc${n}_name`])
   );
 
-  if (!hasAnySvc) {
+  const savedServices = Array.isArray(next.services) ? next.services.filter(Boolean) : [];
+  if (!savedServices.length && !hasAnySvc) {
+    next.services = rows.map((raw, index) => {
+      const row = asObj(raw);
+      const amountRaw = Number(row.amount ?? row.qty ?? row.quantity ?? row.count);
+      const amount = amountRaw > 0 ? amountRaw : 1;
+      const price = Number(row.price ?? row.tarif ?? row.cost) || 0;
+      return {
+        id: str(row.id) || `svc_${index + 1}`,
+        work_id: str(row.work_id),
+        work: str(row.work ?? row.service ?? row.type),
+        equip_id: str(row.equip_id),
+        equipment: str(row.equipment ?? row.model ?? row.mark ?? row.name),
+        unit: str(row.unit ?? row.ed) || 'операция',
+        amount,
+        price,
+        sum: Math.round(amount * price * 100) / 100,
+        done: 'Да',
+      };
+    });
     rows.slice(0, WC_TO_MAX_SERVICES).forEach((raw, i) => {
       const row = asObj(raw);
       const n = i + 1;

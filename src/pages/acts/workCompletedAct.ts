@@ -6,6 +6,53 @@ import type { Act, Invoice, Lic } from '../../domain/types';
 
 export { getLicCode };
 
+export interface ActServiceRow {
+  id: string;
+  work_id: string;
+  work: string;
+  equip_id: string;
+  equipment: string;
+  amount: number;
+  price: number;
+  sum: number;
+}
+
+export function createEmptyService(): ActServiceRow {
+  const id = `svc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return {
+    id,
+    work_id: '',
+    work: '',
+    equip_id: '',
+    equipment: '',
+    amount: 1,
+    price: 0,
+    sum: 0,
+  };
+}
+
+function serviceFromAny(raw: unknown, index: number): ActServiceRow {
+  const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const amount = Number(row.amount ?? row.qty ?? row.quantity) > 0 ? Number(row.amount ?? row.qty ?? row.quantity) : 1;
+  const price = Number(row.price ?? row.tarif ?? row.cost) || 0;
+  const sum = Number(row.sum) || Math.round(amount * price * 100) / 100;
+  return {
+    id: str(row.id) || `svc_${index}_${Math.random().toString(36).slice(2, 6)}`,
+    work_id: str(row.work_id),
+    work: str(row.work ?? row.service ?? row.name),
+    equip_id: str(row.equip_id),
+    equipment: str(row.equipment),
+    amount,
+    price,
+    sum,
+  };
+}
+
+export function servicesFromList(raw: unknown): ActServiceRow[] {
+  const list = Array.isArray(raw) ? raw : pickArray(raw, ['works', 'work_list', 'jobs', 'services_list', 'services']);
+  return list.map(serviceFromAny);
+}
+
 export interface WorkCompletedFormData {
   actNumber: string;
   act_date: string;
@@ -20,6 +67,7 @@ export interface WorkCompletedFormData {
   inspectionTime: string;
   inspectionResult: string;
   meters: MeterWithEquipment[];
+  services: ActServiceRow[];
   conclusion: string;
   recommendations: string;
   inspectorSignature: boolean;
@@ -154,6 +202,7 @@ const FORM_KEYS: (keyof WorkCompletedFormData)[] = [
   'inspectionTime',
   'inspectionResult',
   'meters',
+  'services',
   'conclusion',
   'recommendations',
   'inspectorSignature',
@@ -188,9 +237,14 @@ export function buildWorkCompletedInitialValues(source: {
   const actDateRaw = draft?.act_date || d.act_date || todayYmd();
   const actDate = String(actDateRaw).slice(0, 10);
 
+  const invoiceServices = servicesFromList(inv?.works);
+
   if (isWorkCompletedDetails(d)) {
+    const picked = pickFormFields(d);
+    const savedServices = Array.isArray(picked.services) ? servicesFromList(picked.services) : [];
     return {
-      ...pickFormFields(d),
+      ...picked,
+      services: savedServices.length ? savedServices : invoiceServices,
       act_date: str(d.act_date) || actDate,
       actNumber: str(d.actNumber) || str(draft?.act_number) || str(d.act_number),
     };
@@ -199,6 +253,7 @@ export function buildWorkCompletedInitialValues(source: {
   return {
     act_date: actDate,
     actNumber: str(draft?.act_number) || str(d.act_number) || '',
+    services: invoiceServices,
     personalAccount: str(d.lic) || str(draft?.lic) || str(inv?.lic) || '',
     subscriberFullname:
       str(d.owner_name) || str(draft?.owner_name) || str(inv?.client_name) || str(inv?.owner_name) || '',

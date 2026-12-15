@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import {
-  IonItem,
-  IonLabel,
   IonInput,
   IonTextarea,
   IonSelect,
@@ -17,46 +15,10 @@ import {
   IonButtons,
   IonTitle,
 } from '@ionic/react';
-import {
-  cameraOutline,
-  closeCircle,
-  calendarOutline,
-  chevronDownOutline,
-  documentTextOutline,
-  peopleOutline,
-  homeOutline,
-  createOutline,
-  constructOutline,
-  flashOutline,
-  listOutline,
-} from 'ionicons/icons';
+import { cameraOutline, closeCircle, calendarOutline } from 'ionicons/icons';
 import type { ActFieldConfig, ActTemplateConfig } from '../types';
 import styles from './GenericForm.module.css';
-
-const ACCENTS = ['#0B7CB5', '#90DBD9', '#182E78', '#B25135', '#138693', '#B43F4F'];
-
-function sectionAccent(title: string, index: number): string {
-  const t = title.toLowerCase();
-  if (t.includes('подпис')) return '#182E78';
-  if (t.includes('абонент') || t.includes('владель')) return '#0B7CB5';
-  if (t.includes('объект') || t.includes('адрес')) return '#0B7CB5';
-  if (t.includes('прибор') || t.includes('счетчик') || t.includes('счётчик') || t.includes('пломб')) return '#90DBD9';
-  if (t.includes('оборуд')) return '#B25135';
-  if (t.includes('услуг') || t.includes('работ')) return '#B25135';
-  if (t.includes('фото') || t.includes('реквизит') || t.includes('данн')) return '#138693';
-  return ACCENTS[index % ACCENTS.length];
-}
-
-function sectionIcon(title: string): string {
-  const t = title.toLowerCase();
-  if (t.includes('подпис')) return createOutline;
-  if (t.includes('абонент') || t.includes('владель') || t.includes('сторон')) return peopleOutline;
-  if (t.includes('объект') || t.includes('адрес')) return homeOutline;
-  if (t.includes('прибор') || t.includes('счетчик') || t.includes('счётчик') || t.includes('пломб')) return constructOutline;
-  if (t.includes('оборуд')) return flashOutline;
-  if (t.includes('услуг') || t.includes('работ')) return listOutline;
-  return documentTextOutline;
-}
+import shell from './actFormShell.module.css';
 
 type FieldGroup = { title: string; fields: ActFieldConfig[] };
 
@@ -202,35 +164,16 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
   const [showDateModal, setShowDateModal] = useState<string | null>(null);
   const groups = useMemo(() => groupFields(template.fields ?? []), [template.fields]);
 
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    groups.forEach((g, i) => {
-      init[g.title] = i === 0;
-    });
-    return init;
-  });
-
   useEffect(() => {
     if (initialData && Object.keys(initialData).length > 0) {
       reset(initialData);
     }
   }, [initialData, reset]);
 
-  useEffect(() => {
-    setOpenSections((prev) => {
-      const next = { ...prev };
-      groups.forEach((g, i) => {
-        if (next[g.title] === undefined) next[g.title] = i === 0;
-      });
-      return next;
-    });
-  }, [groups]);
-
-  const toggleSection = (title: string) => {
-    setOpenSections((prev) => ({ ...prev, [title]: !prev[title] }));
-  };
-
   const onError = (_errors: any) => {};
+
+  const isFullWidth = (field: ActFieldConfig) =>
+    field.type === 'textarea' || field.type === 'address' || field.type === 'signature' || field.type === 'image';
 
   const renderFieldControl = (field: ActFieldConfig) => (
     <Controller
@@ -242,17 +185,16 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
           case 'date':
             return (
               <>
-                <IonItem
-                  lines="none"
-                  detail={false}
-                  className={styles.dateTrigger}
+                <button
+                  type="button"
+                  className={shell.dateButton}
                   onClick={() => setShowDateModal(field.key)}
                 >
-                  <IonIcon icon={calendarOutline} slot="start" color="primary" />
-                  <IonLabel className={value ? styles.dateValue : styles.datePlaceholder}>
+                  <IonIcon icon={calendarOutline} aria-hidden />
+                  <span className={value ? undefined : shell.datePlaceholder}>
                     {value ? new Date(value).toLocaleDateString('ru-RU') : 'Выберите дату'}
-                  </IonLabel>
-                </IonItem>
+                  </span>
+                </button>
 
                 <IonModal
                   isOpen={showDateModal === field.key}
@@ -287,7 +229,7 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
                 onIonChange={(e) => onChange(e.detail.value)}
                 placeholder="Выберите"
                 interface="action-sheet"
-                className={styles.fieldControl}
+                className={shell.ionControl}
               >
                 {field.options?.map((opt: string) => (
                   <IonSelectOption key={opt} value={opt}>
@@ -306,7 +248,7 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
                 autoGrow
                 rows={3}
                 placeholder={field.label}
-                className={styles.fieldControl}
+                className={shell.ionControl}
               />
             );
 
@@ -348,7 +290,7 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
                 onIonInput={(e) => onChange(e.detail.value)}
                 type={field.type === 'number' ? 'number' : 'text'}
                 placeholder={field.label}
-                className={styles.fieldControl}
+                className={shell.ionControl}
               />
             );
         }
@@ -357,72 +299,36 @@ export const GenericForm: React.FC<GenericFormProps> = ({ template, initialData,
   );
 
   return (
-    <form className={styles.form} onSubmit={handleSubmit(onSave, onError)}>
-      {groups.map((group, index) => {
-        const open = openSections[group.title] !== false;
-        const accent = sectionAccent(group.title, index);
-        const icon = sectionIcon(group.title);
-
-        return (
-          <section
-            key={group.title}
-            className={`${styles.section}${open ? '' : ` ${styles.sectionCollapsed}`}`}
-            style={{ ['--act-accent' as string]: accent }}
-          >
-            <div
-              className={styles.sectionHead}
-              onClick={() => toggleSection(group.title)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  toggleSection(group.title);
-                }
-              }}
-            >
-              <div className={styles.sectionHeadMain}>
-                <IonIcon icon={icon} className={styles.sectionIcon} />
-                <div>
-                  <div className={styles.sectionTitle}>{group.title}</div>
-                  <div className={styles.sectionSubtitle}>
-                    {open ? `${group.fields.length} полей` : 'Нажмите, чтобы раскрыть'}
-                  </div>
+    <form className={shell.page} onSubmit={handleSubmit(onSave, onError)}>
+      <div className={shell.card}>
+        {groups.map((group) => (
+          <section key={group.title} className={shell.section}>
+            <h3 className={shell.sectionTitle}>{group.title}</h3>
+            <div className={shell.row}>
+              {group.fields.map((field) => (
+                <div
+                  key={field.key}
+                  className={`${shell.field}${isFullWidth(field) ? ` ${shell.full}` : ''}${
+                    errors[field.key] ? ` ${shell.fieldError}` : ''
+                  }`}
+                >
+                  <label>
+                    {field.label}
+                    {field.required && <span className={shell.req}>*</span>}
+                  </label>
+                  {renderFieldControl(field)}
+                  {errors[field.key] && <div className={shell.errorText}>Обязательное поле</div>}
                 </div>
-              </div>
-              <IonIcon
-                icon={chevronDownOutline}
-                className={`${styles.sectionChevron}${open ? ` ${styles.sectionChevronOpen}` : ''}`}
-              />
+              ))}
             </div>
-
-            {open && (
-              <div className={styles.sectionBody}>
-                {group.fields.map((field) => (
-                  <div
-                    key={field.key}
-                    className={`${styles.field}${errors[field.key] ? ` ${styles.fieldError}` : ''}`}
-                  >
-                    <label className={styles.fieldLabel}>
-                      {field.label}{' '}
-                      {field.required && <span className={styles.fieldRequired}>*</span>}
-                    </label>
-                    {renderFieldControl(field)}
-                    {errors[field.key] && (
-                      <div className={styles.fieldHint}>Обязательное поле</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </section>
-        );
-      })}
+        ))}
 
-      <div className={styles.fabBar}>
-        <IonButton expand="block" type="submit">
-          Сохранить акт
-        </IonButton>
+        <div className={shell.footer}>
+          <button type="submit" className={shell.save}>
+            Сохранить акт
+          </button>
+        </div>
       </div>
     </form>
   );

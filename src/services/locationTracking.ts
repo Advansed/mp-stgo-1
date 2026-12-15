@@ -83,7 +83,12 @@ async function sendCoords(coords: {
         (payload.heading != null && Number.isFinite(payload.heading) ? ` heading=${payload.heading}` : '') +
         (payload.battery_level != null ? ` battery_level=${payload.battery_level}` : '')
     );
-    await locationApi.sendLocation(token, payload);
+    const res = await locationApi.sendLocation(token, payload);
+    if (!res || res.success === false) {
+      const message = res?.message || res?.description || res?.error || 'Ошибка сервера';
+      console.warn(`[locationTracking] send failed: ${message}`);
+      return;
+    }
     lastSentAt = Date.now();
     console.log('[locationTracking] отправлено ok');
   } catch (e) {

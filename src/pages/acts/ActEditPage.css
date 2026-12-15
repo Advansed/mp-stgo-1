@@ -15,25 +15,6 @@
 
 .actEditWcWrap {
   padding: 0;
-  padding-bottom: 180px;
-}
-
-.actEditFab {
-  position: fixed;
-  bottom: 100px;
-  left: 0;
-  right: 0;
-  z-index: 1000;
-}
-
-.actEditFab ion-button {
-  --background: var(--stng-primary);
-  --border-radius: 11px;
-  --box-shadow: var(--stng-shadow-action);
-  height: 56px;
-  font-size: 16px;
-  font-weight: 700;
-  margin: 0;
 }
 
 .actEditEmptyCard {

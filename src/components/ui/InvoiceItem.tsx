@@ -5,6 +5,7 @@ import {
   documentTextOutline,
   locationOutline,
 } from 'ionicons/icons';
+import { invoiceTaskLabel } from '../../domain/invoiceTask';
 import type { Invoice } from '../../domain/types';
 import './InvoiceItem.css';
 
@@ -44,7 +45,7 @@ export const InvoiceItem: React.FC<InvoiceItemProps> = ({ invoice, onClick }) =>
   const tone = getStatusTone(status);
   const clientName = invoice.client_name || invoice.applicant || '';
   const address = invoice.addressText || 'Адрес не указан';
-  const service = invoice.service || '';
+  const service = invoiceTaskLabel(invoice.work_type, invoice.service);
   const dateLabel = formatDate(invoice.date);
   const numberLabel = !isTechnicalId(invoice.number) ? String(invoice.number).trim() : '';
 

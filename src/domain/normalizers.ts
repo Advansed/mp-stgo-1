@@ -60,6 +60,7 @@ export const normalizeInvoice = (inv: any): Invoice => {
         number: String(inv.number || "").trim(),
         date: inv.date || "",
         service: String(inv.service || "").trim(),
+        work_type: String(inv.work_type || "").trim(),
         
         // Для совместимости с твоим кодом
         applicant: clientName,

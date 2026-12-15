@@ -2,7 +2,7 @@ export const HTML_WC_TO = `<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<title>Акт выполненных работ ТО</title>
+<title>Акт выполненных работ заявок</title>
 <style>
   @page { size: A4; margin: 0.8cm; }
   body { font-family: "Times New Roman", serif; font-size: 12pt; margin: 0; padding: 0; }
@@ -52,7 +52,7 @@ export const HTML_WC_TO = `<!DOCTYPE html>
     Якутское отделение №8603 Сбербанка России г. Якутск, тел: (4112) 509-555
   </div>
 
-  <div class="title">Акт выполненных работ № {{ACT_NUMBER}}</div>
+  <div class="title">Акт выполненных работ заявок № {{ACT_NUMBER}}</div>
   <div class="meta">
     время и дата составления акта:
     <span class="u sm">{{TO_TIME_H}}</span> :
@@ -81,51 +81,7 @@ export const HTML_WC_TO = `<!DOCTYPE html>
     <tr>
       <th class="money">с НДС</th>
     </tr>
-    <tr>
-      <td class="num">1</td><td></td>
-      <td>{{TO_SVC1_NAME}}</td>
-      <td class="unit">{{TO_SVC1_UNIT}}</td>
-      <td class="qty">{{TO_SVC1_QTY}}</td>
-      <td class="money">{{TO_SVC1_PRICE}}</td>
-      <td class="money">{{TO_SVC1_SUM}}</td>
-      <td class="done">{{TO_SVC1_DONE}}</td>
-    </tr>
-    <tr>
-      <td class="num">2</td><td></td>
-      <td>{{TO_SVC2_NAME}}</td>
-      <td class="unit">{{TO_SVC2_UNIT}}</td>
-      <td class="qty">{{TO_SVC2_QTY}}</td>
-      <td class="money">{{TO_SVC2_PRICE}}</td>
-      <td class="money">{{TO_SVC2_SUM}}</td>
-      <td class="done">{{TO_SVC2_DONE}}</td>
-    </tr>
-    <tr>
-      <td class="num">3</td><td></td>
-      <td>{{TO_SVC3_NAME}}</td>
-      <td class="unit">{{TO_SVC3_UNIT}}</td>
-      <td class="qty">{{TO_SVC3_QTY}}</td>
-      <td class="money">{{TO_SVC3_PRICE}}</td>
-      <td class="money">{{TO_SVC3_SUM}}</td>
-      <td class="done">{{TO_SVC3_DONE}}</td>
-    </tr>
-    <tr>
-      <td class="num">4</td><td></td>
-      <td>{{TO_SVC4_NAME}}</td>
-      <td class="unit">{{TO_SVC4_UNIT}}</td>
-      <td class="qty">{{TO_SVC4_QTY}}</td>
-      <td class="money">{{TO_SVC4_PRICE}}</td>
-      <td class="money">{{TO_SVC4_SUM}}</td>
-      <td class="done">{{TO_SVC4_DONE}}</td>
-    </tr>
-    <tr>
-      <td class="num">5</td><td></td>
-      <td>{{TO_SVC5_NAME}}</td>
-      <td class="unit">{{TO_SVC5_UNIT}}</td>
-      <td class="qty">{{TO_SVC5_QTY}}</td>
-      <td class="money">{{TO_SVC5_PRICE}}</td>
-      <td class="money">{{TO_SVC5_SUM}}</td>
-      <td class="done">{{TO_SVC5_DONE}}</td>
-    </tr>
+    {{TO_SERVICE_ROWS}}
     <tr>
       <td colspan="6" class="total-label">Итого</td>
       <td class="money">{{TO_TOTAL}}</td>
@@ -149,14 +105,9 @@ export const HTML_WC_TO = `<!DOCTYPE html>
   <table class="eq eq-wrap">
     <tr>
       <th>Оборудование</th>
-      <th>Марка</th>
       <th class="qty">Кол-во</th>
     </tr>
-    <tr><td>Котел</td><td>{{TO_EQ_BOILER_MARK}}</td><td class="qty">{{TO_EQ_BOILER_QTY}}</td></tr>
-    <tr><td>Плита</td><td>{{TO_EQ_STOVE_MARK}}</td><td class="qty">{{TO_EQ_STOVE_QTY}}</td></tr>
-    <tr><td>Конвектор</td><td>{{TO_EQ_CONV_MARK}}</td><td class="qty">{{TO_EQ_CONV_QTY}}</td></tr>
-    <tr><td>Подводящий газопровод</td><td>{{TO_EQ_PIPE_MARK}}</td><td class="qty">{{TO_EQ_PIPE_QTY}}</td></tr>
-    <tr><td>Другое</td><td>{{TO_EQ_OTHER_MARK}}</td><td class="qty">{{TO_EQ_OTHER_QTY}}</td></tr>
+    {{TO_EQUIPMENT_ROWS}}
   </table>
 
   <div class="line" style="margin-top:8px;">Договор: <span class="u xl">{{TO_CONTRACT}}</span></div>

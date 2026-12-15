@@ -232,5 +232,6 @@ export function readCloseResult(res: APIResponse<unknown>): { ok: boolean; messa
 export const sessionApi = {
   getSession: (token: string) => post(API_METHODS.GET_SESSION, { token }),
   openSession: (token: string) => post(API_METHODS.OPEN_SESSION, { token }),
-  closeSession: (token: string) => post(API_METHODS.CLOSE_SESSION, { token }),
+  closeSession: (token: string, id?: string) =>
+    post(API_METHODS.CLOSE_SESSION, id ? { token, id } : { token }),
 };

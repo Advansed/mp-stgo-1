@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   IonContent,
   IonPage,
@@ -10,87 +10,74 @@ import {
   IonButton,
   IonIcon,
   IonModal,
-  IonInput,
-  IonItem,
-  IonLabel,
-  IonTextarea,
-  IonList,
-  IonSelect,
-  IonSelectOption,
-  IonCheckbox,
   IonToast,
-  IonNote,
-  IonText,
 } from '@ionic/react';
-import {
-  addOutline,
-  calendarOutline,
-  checkboxOutline,
-  cloudyOutline,
-  createOutline,
-  documentTextOutline,
-  flameOutline,
-  layersOutline,
-  peopleOutline,
-  printOutline,
-  restaurantOutline,
-  resizeOutline,
-  saveOutline,
-  sparklesOutline,
-  speedometerOutline,
-  thermometerOutline,
-  trashOutline,
-  waterOutline,
-} from 'ionicons/icons';
+import { printOutline, saveOutline } from 'ionicons/icons';
 import styles from './WorkCompleted.module.css';
 import WorkCompletedPrint, { type WorkCompletedPrintData } from './WorkCompletedPrint';
 import printStyles from './WorkCompletedPrint.module.css';
 import { SH_2_CHECKBOX_LABELS } from '../../features/acts/configs/htmlWc';
+import { licsApi } from '../../api/licsApi';
+import { getWorks, type PriceWork } from '../../api/worksApi';
+import { pickArray, unwrapLic } from '../../domain/objects';
+import { useAuthStore } from '../../store/authStore';
 import {
+  createEmptyService,
   validateWorkCompletedForm,
+  type ActServiceRow,
   type WorkCompletedFormData,
 } from './workCompletedAct';
 
 export type { WorkCompletedFormData };
 
-type SectionAccent =
-  | 'slate'
-  | 'indigo'
-  | 'violet'
-  | 'amber'
-  | 'cyan'
-  | 'orange'
-  | 'rose'
-  | 'fuchsia'
-  | 'sky'
-  | 'teal'
-  | 'emerald'
-  | 'stone'
-  | 'blue';
-
-function FormSection({
-  icon,
+function Section({
+  step,
   title,
-  accent,
+  hint,
   children,
 }: {
-  icon: string;
+  step: string;
   title: string;
-  accent: SectionAccent;
+  hint?: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className={styles.section} data-accent={accent}>
+    <section className={styles.section}>
       <div className={styles.sectionHead}>
-        <span className={styles.iconBadge}>
-          <IonIcon icon={icon} aria-hidden />
-        </span>
-        <h3 className={styles.sectionTitle}>{title}</h3>
+        <span className={styles.step}>{step}</span>
+        <div>
+          <h2>{title}</h2>
+          {hint ? <p>{hint}</p> : null}
+        </div>
       </div>
-      <IonList className={styles.sectionList} lines="full">
-        {children}
-      </IonList>
+      {children}
     </section>
+  );
+}
+
+function Field({
+  label,
+  required,
+  optional,
+  hint,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  optional?: boolean;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className={styles.field}>
+      <span>
+        {label}
+        {required ? <b>*</b> : null}
+        {optional ? <em>необязательно</em> : null}
+      </span>
+      {children}
+      {hint ? <small className={styles.hint}>{hint}</small> : null}
+    </label>
   );
 }
 
@@ -193,30 +180,6 @@ export function createEmptyEquipment(kind: EquipmentKind): EquipmentRow {
   }
 }
 
-function equipmentIcon(kind: EquipmentKind): string {
-  const map: Record<EquipmentKind, string> = {
-    pipe: flameOutline,
-    boiler: thermometerOutline,
-    stove: restaurantOutline,
-    convector: cloudyOutline,
-    heater: waterOutline,
-    other: layersOutline,
-  };
-  return map[kind];
-}
-
-function equipmentAccent(kind: EquipmentKind): SectionAccent {
-  const map: Record<EquipmentKind, SectionAccent> = {
-    pipe: 'orange',
-    boiler: 'rose',
-    stove: 'fuchsia',
-    convector: 'sky',
-    heater: 'cyan',
-    other: 'teal',
-  };
-  return map[kind];
-}
-
 /** Один учётный узел: счётчик + список оборудования + площади и жильцы */
 export interface MeterWithEquipment {
   id: string;
@@ -304,6 +267,8 @@ export interface WorkCompletedProps {
   formRef?: React.Ref<WorkCompletedFormHandle>;
   /** Номер акта с сервера (read-only подсказка) */
   serverActNumber?: string;
+  onSave?: () => void;
+  saving?: boolean;
 }
 
 function normalizeActDateYmd(v: string | undefined): string {
@@ -312,270 +277,77 @@ function normalizeActDateYmd(v: string | undefined): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
 }
 
-function EquipmentCard({
-  row,
-  orderInKind,
-  onPatch,
-  onRemove,
-}: {
-  row: EquipmentRow;
-  orderInKind: number;
-  onPatch: (patch: Partial<EquipmentRow>) => void;
-  onRemove: () => void;
-}) {
-  const Icon = equipmentIcon(row.kind);
-  const accent = equipmentAccent(row.kind);
-  const baseTitle = EQUIPMENT_KIND_LABELS[row.kind];
-  const title = orderInKind > 1 ? `${baseTitle} (${orderInKind})` : baseTitle;
+function equipLabel(eq: any): string {
+  const type = String(eq?.tip ?? eq?.type ?? eq?.kind ?? '').trim();
+  const rest = String(eq?.name ?? eq?.title ?? eq?.model ?? eq?.number ?? eq?.code ?? '').trim();
+  if (type && rest) {
+    const typeLower = type.toLowerCase();
+    const restLower = rest.toLowerCase();
+    if (restLower === typeLower || restLower.startsWith(`${typeLower} `)) return rest;
+    return `${type} ${rest}`;
+  }
+  return type || rest || 'Оборудование';
+}
 
-  const pipeFields = (
-    <>
-      <IonItem>
-        <IonLabel position="stacked">Марка / материал</IonLabel>
-        <IonInput
-          value={row.pipeBrand}
-          placeholder="например, ПЭ 80"
-          onIonInput={(e) => onPatch({ pipeBrand: e.detail.value! })}
-        />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Длина, м</IonLabel>
-        <IonInput
-          value={row.pipeLength}
-          placeholder="метры"
-          onIonInput={(e) => onPatch({ pipeLength: e.detail.value! })}
-        />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Диаметр Ø, мм</IonLabel>
-        <IonInput
-          value={row.pipeDiameter}
-          placeholder="например, 63"
-          onIonInput={(e) => onPatch({ pipeDiameter: e.detail.value! })}
-        />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Отключающее устройство</IonLabel>
-        <IonInput
-          value={row.shutoffDevice}
-          placeholder="тип запорной арматуры"
-          onIonInput={(e) => onPatch({ shutoffDevice: e.detail.value! })}
-        />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Дата изготовления / ввода</IonLabel>
-        <IonInput
-          type="date"
-          value={row.pipeDate}
-          onIonInput={(e) => onPatch({ pipeDate: e.detail.value! })}
-        />
-      </IonItem>
-    </>
-  );
-
-  const applianceFields = (
-    <>
-      <IonItem>
-        <IonLabel position="stacked">Марка / модель</IonLabel>
-        <IonInput value={row.mark} placeholder="модель" onIonInput={(e) => onPatch({ mark: e.detail.value! })} />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Количество, шт.</IonLabel>
-        <IonInput value={row.qty} onIonInput={(e) => onPatch({ qty: e.detail.value! })} />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Дата изготовления</IonLabel>
-        <IonInput type="date" value={row.mfgDate} onIonInput={(e) => onPatch({ mfgDate: e.detail.value! })} />
-      </IonItem>
-      <IonItem>
-        <IonLabel position="stacked">Мощность, кВт</IonLabel>
-        <IonInput
-          value={row.powerKw}
-          placeholder="кВт"
-          onIonInput={(e) => onPatch({ powerKw: e.detail.value! })}
-        />
-      </IonItem>
-    </>
-  );
-
-  return (
-    <div className={styles.equipmentCard}>
-      <FormSection icon={Icon} title={title} accent={accent}>
-        {row.kind === 'pipe' && pipeFields}
-        {row.kind === 'other' && (
-          <IonItem>
-            <IonLabel position="stacked">Описание</IonLabel>
-            <IonTextarea
-              autoGrow
-              rows={2}
-              value={row.description}
-              placeholder="иное оборудование"
-              onIonInput={(e) => onPatch({ description: e.detail.value! })}
-            />
-          </IonItem>
-        )}
-        {row.kind !== 'pipe' && row.kind !== 'other' && applianceFields}
-        <IonItem lines="none" className={styles.equipmentRemoveRow}>
-          <IonButton fill="outline" color="danger" size="small" onClick={onRemove}>
-            <IonIcon icon={trashOutline} className={styles.equipTrashInline} />
-            Удалить позицию
-          </IonButton>
-        </IonItem>
-      </FormSection>
-    </div>
-  );
+function money(n: number): string {
+  return Number(n || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function MeterBundle({
   index,
   meter: m,
   onPatchMeter,
-  onAddEquipment,
-  onPatchEquipment,
-  onRemoveEquipment,
   onRemove,
   canRemove,
 }: {
   index: number;
   meter: MeterWithEquipment;
   onPatchMeter: (patch: Partial<Omit<MeterWithEquipment, 'equipment'>>) => void;
-  onAddEquipment: (kind: EquipmentKind) => void;
-  onPatchEquipment: (eqIndex: number, patch: Partial<EquipmentRow>) => void;
-  onRemoveEquipment: (eqIndex: number) => void;
   onRemove: () => void;
   canRemove: boolean;
 }) {
   const n = index + 1;
   return (
-    <div className={styles.meterBundle}>
-      <div className={styles.meterToolbar}>
-        <div className={styles.meterToolbarLeft}>
-          <span className={styles.meterIndex}>{n}</span>
-          <span className={styles.meterToolbarTitle}>Учётный узел №{n}</span>
-        </div>
-        <IonButton
-          fill="clear"
-          color="danger"
-          size="small"
-          disabled={!canRemove}
-          onClick={onRemove}
-          aria-label={`Удалить учётный узел ${n}`}
-        >
-          <IonIcon icon={trashOutline} className={styles.meterTrashIcon} />
-        </IonButton>
+    <div className={styles.card}>
+      <div className={styles.cardHead}>
+        <h3 className={styles.cardTitle}>Учётный узел №{n}</h3>
+        <button type="button" className={styles.trash} disabled={!canRemove} onClick={onRemove}>
+          Удалить
+        </button>
       </div>
-
-      <FormSection icon={speedometerOutline} title="Счётчик учёта" accent="amber">
-        <IonItem>
-          <IonLabel position="stacked">Тип G</IonLabel>
-          <IonInput
-            value={m.meterType}
-            placeholder="например, 4"
-            onIonInput={(e) => onPatchMeter({ meterType: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Заводской №</IonLabel>
-          <IonInput
-            value={m.meterNumber}
-            placeholder="номер прибора"
-            onIonInput={(e) => onPatchMeter({ meterNumber: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Показания, м³</IonLabel>
-          <IonInput
-            value={m.meterValue}
-            placeholder="целое или с десятичными"
-            onIonInput={(e) => onPatchMeter({ meterValue: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Пломба</IonLabel>
-          <IonInput
-            value={m.meterSeal}
-            placeholder="№ пломбы"
-            onIonInput={(e) => onPatchMeter({ meterSeal: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Цвет пломбы</IonLabel>
-          <IonSelect
-            interface="popover"
-            value={m.meterColor}
-            onIonChange={(e) => onPatchMeter({ meterColor: String(e.detail.value) })}
-          >
-            <IonSelectOption value="красный">красный</IonSelectOption>
-            <IonSelectOption value="синий">синий</IonSelectOption>
-            <IonSelectOption value="зеленый">зеленый</IonSelectOption>
-            <IonSelectOption value="желтый">желтый</IonSelectOption>
-          </IonSelect>
-        </IonItem>
-      </FormSection>
-
-      <div className={styles.equipAddBar}>
-        <p className={styles.equipAddLabel}>Оборудование у узла №{n}</p>
-        <p className={styles.equipAddHint}>Добавляйте только то, что есть; один тип можно добавить несколько раз.</p>
-        <div className={styles.equipKindChips}>
-          {EQUIPMENT_KINDS.map((kind) => (
-            <IonButton
-              key={kind}
-              size="small"
-              fill="outline"
-              color="medium"
-              className={styles.equipChip}
-              onClick={() => onAddEquipment(kind)}
-            >
-              <IonIcon icon={addOutline} className={styles.equipChipPlus} />
-              {EQUIPMENT_KIND_LABELS[kind]}
-            </IonButton>
-          ))}
-        </div>
+      <div className={styles.pair}>
+        <Field label="Тип G" optional>
+          <input value={m.meterType} placeholder="например, 4" onChange={(e) => onPatchMeter({ meterType: e.target.value })} />
+        </Field>
+        <Field label="Заводской №" optional>
+          <input value={m.meterNumber} placeholder="номер прибора" onChange={(e) => onPatchMeter({ meterNumber: e.target.value })} />
+        </Field>
+        <Field label="Показания, м³" optional>
+          <input value={m.meterValue} placeholder="целое или с десятичными" onChange={(e) => onPatchMeter({ meterValue: e.target.value })} />
+        </Field>
+        <Field label="Пломба" optional>
+          <input value={m.meterSeal} placeholder="№ пломбы" onChange={(e) => onPatchMeter({ meterSeal: e.target.value })} />
+        </Field>
+        <Field label="Цвет пломбы" optional>
+          <select value={m.meterColor} onChange={(e) => onPatchMeter({ meterColor: e.target.value })}>
+            <option value="красный">красный</option>
+            <option value="синий">синий</option>
+            <option value="зеленый">зеленый</option>
+            <option value="желтый">желтый</option>
+          </select>
+        </Field>
       </div>
-
-      {m.equipment.length === 0 ? (
-        <p className={styles.equipEmpty}>Пока нет позиций оборудования — выберите тип кнопкой выше.</p>
-      ) : (
-        m.equipment.map((row, ei) => {
-          const orderInKind = m.equipment.slice(0, ei + 1).filter((x) => x.kind === row.kind).length;
-          return (
-            <EquipmentCard
-              key={row.id}
-              row={row}
-              orderInKind={orderInKind}
-              onPatch={(patch) => onPatchEquipment(ei, patch)}
-              onRemove={() => onRemoveEquipment(ei)}
-            />
-          );
-        })
-      )}
-
-      <FormSection icon={resizeOutline} title="Площади и жильцы" accent="emerald">
-        <IonItem>
-          <IonLabel position="stacked">Жилая площадь, м²</IonLabel>
-          <IonInput
-            value={m.livingArea}
-            placeholder="м²"
-            onIonInput={(e) => onPatchMeter({ livingArea: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Нежилая площадь, м²</IonLabel>
-          <IonInput
-            value={m.nonlivingArea}
-            placeholder="м²"
-            onIonInput={(e) => onPatchMeter({ nonlivingArea: e.detail.value! })}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Количество проживающих</IonLabel>
-          <IonInput
-            value={m.residentsCount}
-            placeholder="чел."
-            onIonInput={(e) => onPatchMeter({ residentsCount: e.detail.value! })}
-          />
-        </IonItem>
-      </FormSection>
+      <div className={styles.pair}>
+        <Field label="Жилая площадь, м²" optional>
+          <input value={m.livingArea} placeholder="м²" onChange={(e) => onPatchMeter({ livingArea: e.target.value })} />
+        </Field>
+        <Field label="Нежилая площадь, м²" optional>
+          <input value={m.nonlivingArea} placeholder="м²" onChange={(e) => onPatchMeter({ nonlivingArea: e.target.value })} />
+        </Field>
+        <Field label="Количество проживающих" optional>
+          <input value={m.residentsCount} placeholder="чел." onChange={(e) => onPatchMeter({ residentsCount: e.target.value })} />
+        </Field>
+      </div>
     </div>
   );
 }
@@ -587,6 +359,8 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
   initialValues,
   formRef,
   serverActNumber,
+  onSave,
+  saving = false,
 }) => {
   const [formData, setFormData] = useState<FormData>({
     actNumber: '',
@@ -602,6 +376,7 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     inspectionTime: '',
     inspectionResult: 'Замечаний нет',
     meters: [createEmptyMeter()],
+    services: [],
     conclusion: 'Газовое оборудование находится в исправном состоянии. Замечаний нет.',
     recommendations: 'Своевременно проходить техническое обслуживание.',
     inspectorSignature: false,
@@ -615,6 +390,13 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     generalNote: '',
   });
 
+  const token = useAuthStore((s) => s.token);
+  const [accountEquipments, setAccountEquipments] = useState<any[]>([]);
+  const [equipmentsLoading, setEquipmentsLoading] = useState(false);
+  const [priceWorks, setPriceWorks] = useState<PriceWork[]>([]);
+  const [worksLoading, setWorksLoading] = useState(false);
+  const [openServiceId, setOpenServiceId] = useState('');
+  const [priceSearch, setPriceSearch] = useState('');
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
@@ -636,6 +418,7 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
       ...prev,
       ...initialValues,
       meters: initialValues.meters?.length ? initialValues.meters : prev.meters,
+      services: Array.isArray(initialValues.services) ? initialValues.services : prev.services,
       serviceChecks: initialValues.serviceChecks?.length
         ? initialValues.serviceChecks
         : prev.serviceChecks,
@@ -647,6 +430,60 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     if (!ymd) return;
     setFormData((prev) => (prev.act_date === ymd ? prev : { ...prev, act_date: ymd }));
   }, [initialActDate]);
+
+  useEffect(() => {
+    const code = formData.personalAccount.trim();
+    if (!token || !code) {
+      setAccountEquipments([]);
+      setEquipmentsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setEquipmentsLoading(true);
+    licsApi
+      .getLic(token, code)
+      .then((res) => {
+        if (cancelled) return;
+        const lic = unwrapLic(res);
+        setAccountEquipments(pickArray(lic, ['equipments', 'equips', 'equipment', 'devices', 'vdgo']));
+      })
+      .catch(() => {
+        if (!cancelled) setAccountEquipments([]);
+      })
+      .finally(() => {
+        if (!cancelled) setEquipmentsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, formData.personalAccount]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    setWorksLoading(true);
+    getWorks(token)
+      .then((list) => {
+        if (!cancelled) setPriceWorks(list);
+      })
+      .catch(() => {
+        if (!cancelled) setPriceWorks([]);
+      })
+      .finally(() => {
+        if (!cancelled) setWorksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const filteredPriceWorks = useMemo(() => {
+    const query = priceSearch.trim().toLowerCase();
+    if (!query) return priceWorks;
+    return priceWorks.filter((work) => work.name.toLowerCase().includes(query));
+  }, [priceWorks, priceSearch]);
+
+  const servicesTotal = formData.services.reduce((sum, row) => sum + (row.work_id ? Number(row.sum) || 0 : 0), 0);
 
   const handleInputChange = <K extends keyof FormData>(field: K, value: FormData[K]) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -667,39 +504,27 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     }));
   };
 
-  const patchMeterEquipment = (meterIndex: number, eqIndex: number, patch: Partial<EquipmentRow>) => {
-    setFormData((prev) => ({
-      ...prev,
-      meters: prev.meters.map((meter, mi) =>
-        mi !== meterIndex
-          ? meter
-          : {
-              ...meter,
-              equipment: meter.equipment.map((eq, ei) => (ei === eqIndex ? { ...eq, ...patch } : eq)),
-            }
-      ),
-    }));
+  const addService = () => {
+    const row = createEmptyService();
+    setFormData((prev) => ({ ...prev, services: [...prev.services, row] }));
+    setOpenServiceId(row.id);
+    setPriceSearch('');
   };
 
-  const addMeterEquipment = (meterIndex: number, kind: EquipmentKind) => {
-    setFormData((prev) => ({
-      ...prev,
-      meters: prev.meters.map((meter, mi) =>
-        mi !== meterIndex
-          ? meter
-          : { ...meter, equipment: [...meter.equipment, createEmptyEquipment(kind)] }
-      ),
-    }));
+  const removeService = (id: string) => {
+    setFormData((prev) => ({ ...prev, services: prev.services.filter((row) => row.id !== id) }));
+    setOpenServiceId((current) => (current === id ? '' : current));
   };
 
-  const removeMeterEquipment = (meterIndex: number, eqIndex: number) => {
+  const patchService = (id: string, patch: Partial<ActServiceRow>) => {
     setFormData((prev) => ({
       ...prev,
-      meters: prev.meters.map((meter, mi) =>
-        mi !== meterIndex
-          ? meter
-          : { ...meter, equipment: meter.equipment.filter((_, ei) => ei !== eqIndex) }
-      ),
+      services: prev.services.map((row) => {
+        if (row.id !== id) return row;
+        const next = { ...row, ...patch };
+        next.sum = Math.round((Number(next.amount) || 0) * (Number(next.price) || 0) * 100) / 100;
+        return next;
+      }),
     }));
   };
 
@@ -752,296 +577,394 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     setShowToast(true);
   };
 
+  const dateHint = (() => {
+    const { act_day, act_month, act_year } = deriveActDateParts(formData.act_date);
+    if (!act_day) return 'Выберите дату — для бланка подставятся день и месяц.';
+    return `Для бланка: день «${act_day}», месяц «${act_month}», год «20${act_year}».`;
+  })();
+
   const formInner = (
     <>
-      <FormSection icon={calendarOutline} title="Номер и дата акта" accent="slate">
-        <IonItem>
-          <IonLabel position="stacked">Номер (ААА №)</IonLabel>
-          <IonInput
-            value={formData.actNumber}
-            placeholder="по журналу"
-            onIonInput={(e) => handleInputChange('actNumber', e.detail.value!)}
-          />
-          {serverActNumber ? (
-            <IonNote slot="helper">Номер акта в системе: {serverActNumber}</IonNote>
-          ) : (
-            <IonNote slot="helper">Внутренний номер акта</IonNote>
-          )}
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Дата акта</IonLabel>
-          <IonInput
-            type="date"
-            value={formData.act_date}
-            onIonInput={(e) => handleInputChange('act_date', e.detail.value!)}
-          />
-          <IonNote slot="helper">
-            {(() => {
-              const { act_day, act_month, act_year } = deriveActDateParts(formData.act_date);
-              if (!act_day) return 'Выберите дату — для бланка подставятся день и месяц.';
-              return `Для бланка: день «${act_day}», месяц «${act_month}», год «20${act_year}».`;
-            })()}
-          </IonNote>
-        </IonItem>
-      </FormSection>
+      <Section step="01" title="Номер и дата акта" hint="Номер по журналу и дата составления.">
+        <div className={styles.pair}>
+          <Field
+            label="Номер (ААА №)"
+            optional
+            hint={serverActNumber ? `Номер акта в системе: ${serverActNumber}` : 'Внутренний номер акта'}
+          >
+            <input
+              value={formData.actNumber}
+              placeholder="по журналу"
+              onChange={(e) => handleInputChange('actNumber', e.target.value)}
+            />
+          </Field>
+          <Field label="Дата акта" optional hint={dateHint}>
+            <input type="date" value={formData.act_date} onChange={(e) => handleInputChange('act_date', e.target.value)} />
+          </Field>
+        </div>
+      </Section>
 
-      <FormSection icon={peopleOutline} title="Стороны" accent="indigo">
-        <IonItem>
-          <IonLabel position="stacked">
-            Представитель ГРО <IonText color="danger">*</IonText>
-          </IonLabel>
-          <IonInput
-            value={formData.inspectorName}
-            placeholder="ФИО полностью"
-            onIonInput={(e) => handleInputChange('inspectorName', e.detail.value!)}
-          />
-          <IonNote slot="helper">Кто проводил осмотр</IonNote>
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">
-            Абонент <IonText color="danger">*</IonText>
-          </IonLabel>
-          <IonInput
-            value={formData.subscriberFullname}
-            placeholder="ФИО"
-            onIonInput={(e) => handleInputChange('subscriberFullname', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">
-            Адрес объекта <IonText color="danger">*</IonText>
-          </IonLabel>
-          <IonInput
+      <Section step="02" title="Стороны" hint="Кто проводил осмотр и данные абонента.">
+        <div className={styles.pair}>
+          <Field label="Представитель ГРО" required hint="Кто проводил осмотр">
+            <input
+              value={formData.inspectorName}
+              placeholder="ФИО полностью"
+              onChange={(e) => handleInputChange('inspectorName', e.target.value)}
+            />
+          </Field>
+          <Field label="Абонент" required>
+            <input
+              value={formData.subscriberFullname}
+              placeholder="ФИО"
+              onChange={(e) => handleInputChange('subscriberFullname', e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label="Адрес объекта" required>
+          <input
             value={formData.address}
             placeholder="полный адрес"
-            onIonInput={(e) => handleInputChange('address', e.detail.value!)}
+            onChange={(e) => handleInputChange('address', e.target.value)}
           />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">
-            Лицевой счёт <IonText color="danger">*</IonText>
-          </IonLabel>
-          <IonInput
-            value={formData.personalAccount}
-            placeholder="л/с"
-            onIonInput={(e) => handleInputChange('personalAccount', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Документ, удостоверяющий личность</IonLabel>
-          <IonInput
-            value={formData.idDocument}
-            placeholder="серия, номер, кем выдан"
-            onIonInput={(e) => handleInputChange('idDocument', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Второе лицо при осмотре (если есть)</IonLabel>
-          <IonInput
-            value={formData.subscriberSecond}
-            placeholder="ФИО собственника / представителя"
-            onIonInput={(e) => handleInputChange('subscriberSecond', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Документ второго лица</IonLabel>
-          <IonInput
-            value={formData.idDocumentSecond}
-            placeholder="при необходимости"
-            onIonInput={(e) => handleInputChange('idDocumentSecond', e.detail.value!)}
-          />
-        </IonItem>
-      </FormSection>
+        </Field>
+        <div className={styles.pair}>
+          <Field label="Лицевой счёт" required>
+            <input
+              value={formData.personalAccount}
+              placeholder="л/с"
+              onChange={(e) => handleInputChange('personalAccount', e.target.value)}
+            />
+          </Field>
+          <Field label="Документ, удостоверяющий личность" optional>
+            <input
+              value={formData.idDocument}
+              placeholder="серия, номер, кем выдан"
+              onChange={(e) => handleInputChange('idDocument', e.target.value)}
+            />
+          </Field>
+        </div>
+        <div className={styles.pair}>
+          <Field label="Второе лицо при осмотре" optional>
+            <input
+              value={formData.subscriberSecond}
+              placeholder="ФИО собственника / представителя"
+              onChange={(e) => handleInputChange('subscriberSecond', e.target.value)}
+            />
+          </Field>
+          <Field label="Документ второго лица" optional>
+            <input
+              value={formData.idDocumentSecond}
+              placeholder="при необходимости"
+              onChange={(e) => handleInputChange('idDocumentSecond', e.target.value)}
+            />
+          </Field>
+        </div>
+      </Section>
 
-      <FormSection icon={checkboxOutline} title="Осмотр" accent="violet">
-        <IonItem>
-          <IonLabel position="stacked">Дата проверки</IonLabel>
-          <IonInput
-            type="date"
-            value={formData.inspectionDate}
-            onIonInput={(e) => handleInputChange('inspectionDate', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Время</IonLabel>
-          <IonInput
-            type="time"
-            value={formData.inspectionTime}
-            onIonInput={(e) => handleInputChange('inspectionTime', e.detail.value!)}
-          />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Результат осмотра</IonLabel>
-          <IonTextarea
-            autoGrow
+      <Section step="03" title="Осмотр" hint="Когда проверили объект и что увидели.">
+        <div className={styles.pair}>
+          <Field label="Дата проверки" optional>
+            <input
+              type="date"
+              value={formData.inspectionDate}
+              onChange={(e) => handleInputChange('inspectionDate', e.target.value)}
+            />
+          </Field>
+          <Field label="Время" optional>
+            <input
+              type="time"
+              value={formData.inspectionTime}
+              onChange={(e) => handleInputChange('inspectionTime', e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label="Результат осмотра" optional>
+          <textarea
             rows={3}
             value={formData.inspectionResult}
             placeholder="что выявлено"
-            onIonInput={(e) => handleInputChange('inspectionResult', e.detail.value!)}
+            onChange={(e) => handleInputChange('inspectionResult', e.target.value)}
           />
-        </IonItem>
-      </FormSection>
+        </Field>
+      </Section>
 
-      <div className={styles.metersBlock}>
-        <div className={styles.metersBlockHead}>
-          <IonIcon icon={speedometerOutline} className={styles.metersBlockIcon} aria-hidden />
-          <div>
-            <h3 className={styles.metersBlockTitle}>Счётчики и оборудование</h3>
-            <p className={styles.metersBlockHint}>
-              У каждого счётчика добавляйте нужные позиции оборудования кнопками (можно несколько одинаковых), затем площади и жильцов. Несколько счётчиков — кнопка «Добавить счётчик».
-            </p>
-          </div>
-        </div>
+      <Section
+        step="04"
+        title="Счётчики, оборудование и услуги"
+        hint="Оборудование берётся с лицевого счёта. Услуги добавляются строками из прейскуранта."
+      >
         {formData.meters.map((meter, index) => (
           <MeterBundle
             key={meter.id}
             index={index}
             meter={meter}
             onPatchMeter={(patch) => patchMeter(index, patch)}
-            onAddEquipment={(kind) => addMeterEquipment(index, kind)}
-            onPatchEquipment={(ei, patch) => patchMeterEquipment(index, ei, patch)}
-            onRemoveEquipment={(ei) => removeMeterEquipment(index, ei)}
             onRemove={() => removeMeter(index)}
             canRemove={formData.meters.length > 1}
           />
         ))}
-        <div className={styles.addMeterRow}>
-          <IonButton expand="block" fill="outline" color="primary" className={styles.addMeterBtn} onClick={addMeter}>
-            <IonIcon icon={addOutline} className={styles.addMeterIcon} />
-            Добавить счётчик
-          </IonButton>
+        <button type="button" className={styles.chip} onClick={addMeter}>
+          + Добавить счётчик
+        </button>
+
+        <div>
+          <div className={styles.cardHead}>
+            <h3 className={styles.cardTitle}>Оборудование лицевого счёта</h3>
+            <span className={styles.count}>{accountEquipments.length}</span>
+          </div>
+          {equipmentsLoading ? (
+            <p className={styles.empty}>Данные получаются</p>
+          ) : accountEquipments.length > 0 ? (
+            <div className={styles.chips}>
+              {accountEquipments.map((eq, index) => (
+                <span key={`${String(eq?.id || eq?.equip_id || 'eq')}#${index}`} className={styles.equipItem}>
+                  {equipLabel(eq)}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className={styles.empty}>
+              {formData.personalAccount.trim()
+                ? 'Оборудований не найдено'
+                : 'Оборудование появится после указания лицевого счёта.'}
+            </p>
+          )}
         </div>
-      </div>
 
-      <FormSection icon={checkboxOutline} title="Техническое обслуживание (стр. 2)" accent="violet">
+        <div>
+          <div className={styles.cardHead}>
+            <h3 className={styles.cardTitle}>Услуги</h3>
+            <button type="button" className={styles.chip} onClick={addService}>
+              + Добавить услугу
+            </button>
+          </div>
+          {formData.services.length === 0 ? (
+            <p className={styles.empty}>Услуги пока не добавлены. Добавьте строку и выберите работу из прейскуранта.</p>
+          ) : (
+            formData.services.map((row, index) => {
+              const open = openServiceId === row.id;
+              return (
+                <article key={row.id} className={styles.card}>
+                  <div className={styles.cardHead}>
+                    <h3 className={styles.cardTitle}>{row.work || `Услуга ${index + 1}`}</h3>
+                    <button type="button" className={styles.trash} onClick={() => removeService(row.id)}>
+                      Удалить
+                    </button>
+                  </div>
+                  <Field label="Прейскурант" required>
+                    <button
+                      type="button"
+                      className={styles.picker}
+                      onClick={() => {
+                        setOpenServiceId(open ? '' : row.id);
+                        setPriceSearch('');
+                      }}
+                    >
+                      {worksLoading ? 'Загружаем прейскурант…' : row.work || 'Выберите услугу'}
+                    </button>
+                    {open && (
+                      <div className={styles.menu}>
+                        <input
+                          type="search"
+                          className={styles.menuSearch}
+                          placeholder="Найти услугу"
+                          value={priceSearch}
+                          onChange={(e) => setPriceSearch(e.target.value)}
+                        />
+                        {worksLoading ? (
+                          <p>Загрузка…</p>
+                        ) : filteredPriceWorks.length === 0 ? (
+                          <p>{priceWorks.length ? 'Ничего не найдено' : 'Прейскурант пуст'}</p>
+                        ) : (
+                          filteredPriceWorks.map((work) => (
+                            <button
+                              type="button"
+                              key={work.id}
+                              className={row.work_id === work.id ? styles.menuSelected : undefined}
+                              onClick={() => {
+                                patchService(row.id, { work_id: work.id, work: work.name, price: work.price });
+                                setOpenServiceId('');
+                                setPriceSearch('');
+                              }}
+                            >
+                              {work.name}
+                              <small>{money(work.price)}</small>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </Field>
+                  <div className={styles.pair}>
+                    <Field label="Оборудование" optional>
+                      <select
+                        value={row.equip_id || (row.equipment ? `name:${row.equipment}` : '')}
+                        onChange={(e) => {
+                          const equipId = e.target.value;
+                          const selected = accountEquipments.find((eq) => {
+                            const id = String(eq?.id || eq?.equip_id || '');
+                            return id === equipId || `name:${equipLabel(eq)}` === equipId;
+                          });
+                          patchService(row.id, {
+                            equip_id: selected ? String(selected.id || selected.equip_id || '') : '',
+                            equipment: selected ? equipLabel(selected) : '',
+                          });
+                        }}
+                      >
+                        <option value="">Без оборудования</option>
+                        {accountEquipments.map((eq, eqIndex) => {
+                          const id = String(eq?.id || eq?.equip_id || '');
+                          const value = id || `name:${equipLabel(eq)}`;
+                          return (
+                            <option key={`${value}#${eqIndex}`} value={value}>
+                              {equipLabel(eq)}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </Field>
+                    <Field label="Количество">
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        inputMode="numeric"
+                        value={row.amount}
+                        onChange={(e) => patchService(row.id, { amount: Math.max(1, Number(e.target.value) || 1) })}
+                      />
+                    </Field>
+                  </div>
+                  <p className={styles.hint}>
+                    {row.work_id ? `${money(row.price)} · ${money(row.sum)}` : 'Выберите услугу по прейскуранту'}
+                  </p>
+                </article>
+              );
+            })
+          )}
+          <div className={styles.total}>
+            <span>Итого по выбранным услугам</span>
+            <strong>{money(servicesTotal)}</strong>
+          </div>
+        </div>
+      </Section>
+
+      <Section step="05" title="Техническое обслуживание" hint="Отметьте выполненные пункты и оценку работ.">
         {Array.from({ length: 16 }).map((_, i) => (
-          <IonItem key={i}>
-            <IonCheckbox
-              slot="start"
+          <label key={i} className={styles.check}>
+            <input
+              type="checkbox"
               checked={formData.serviceChecks[i]}
-              onIonChange={(e) => setServiceCheck(i, !!e.detail.checked)}
+              onChange={(e) => setServiceCheck(i, e.target.checked)}
             />
-            <IonLabel style={{ fontSize: '12px', lineHeight: 1.2 }}>
-              {SH_2_CHECKBOX_LABELS[i] ?? `Пункт ${i + 1}`}
-            </IonLabel>
-          </IonItem>
+            <span>{SH_2_CHECKBOX_LABELS[i] ?? `Пункт ${i + 1}`}</span>
+          </label>
         ))}
-
-        <IonItem>
-          <IonCheckbox
-            slot="start"
+        <label className={styles.check}>
+          <input
+            type="checkbox"
             checked={formData.workConfirmed}
-            onIonChange={(e) => handleInputChange('workConfirmed', !!e.detail.checked)}
+            onChange={(e) => handleInputChange('workConfirmed', e.target.checked)}
           />
-          <IonLabel>
+          <span>
             По выполненным работам по договору технического обслуживания (ремонта) ВДГО и (или) ВКГО проведено в полном объеме, претензий не имею.
-          </IonLabel>
-        </IonItem>
-
-        <IonItem>
-          <IonCheckbox
-            slot="start"
+          </span>
+        </label>
+        <label className={styles.check}>
+          <input
+            type="checkbox"
             checked={formData.instructPassed}
-            onIonChange={(e) => handleInputChange('instructPassed', !!e.detail.checked)}
+            onChange={(e) => handleInputChange('instructPassed', e.target.checked)}
           />
-          <IonLabel>Проведен инструктаж по безопасному пользованию газом в быту.</IonLabel>
-        </IonItem>
-
-        <IonItem>
-          <IonLabel position="stacked">Номер телефона абонента</IonLabel>
-          <IonInput
-            value={formData.subscriberPhone}
-            placeholder="телефон"
-            onIonInput={(e) => handleInputChange('subscriberPhone', e.detail.value!)}
-          />
-        </IonItem>
-
-        <IonItem>
-          <IonLabel position="stacked">Наличие ГБУ</IonLabel>
-          <IonSelect
-            value={formData.gbu}
-            onIonChange={(e) => handleInputChange('gbu', String(e.detail.value) as FormData['gbu'])}
-          >
-            <IonSelectOption value="yes">Да</IonSelectOption>
-            <IonSelectOption value="no">Нет</IonSelectOption>
-          </IonSelect>
-        </IonItem>
-
-        <IonItem>
-          <IonLabel position="stacked">Оценка работ по ТО ВДГО</IonLabel>
-          <IonSelect
+          <span>Проведен инструктаж по безопасному пользованию газом в быту.</span>
+        </label>
+        <div className={styles.pair}>
+          <Field label="Номер телефона абонента" optional>
+            <input
+              value={formData.subscriberPhone}
+              placeholder="телефон"
+              onChange={(e) => handleInputChange('subscriberPhone', e.target.value)}
+            />
+          </Field>
+          <Field label="Наличие ГБУ" optional>
+            <select
+              value={formData.gbu}
+              onChange={(e) => handleInputChange('gbu', e.target.value as FormData['gbu'])}
+            >
+              <option value="yes">Да</option>
+              <option value="no">Нет</option>
+            </select>
+          </Field>
+        </div>
+        <Field label="Оценка работ по ТО ВДГО" optional>
+          <select
             value={formData.rating}
-            onIonChange={(e) => handleInputChange('rating', String(e.detail.value) as FormData['rating'])}
+            onChange={(e) => handleInputChange('rating', e.target.value as FormData['rating'])}
           >
-            <IonSelectOption value="bad">Неуд.</IonSelectOption>
-            <IonSelectOption value="2">2</IonSelectOption>
-            <IonSelectOption value="3">3</IonSelectOption>
-            <IonSelectOption value="4">4</IonSelectOption>
-            <IonSelectOption value="excellent">Отл.</IonSelectOption>
-          </IonSelect>
-        </IonItem>
-
-        <IonItem>
-          <IonLabel position="stacked">Примечание</IonLabel>
-          <IonTextarea
-            autoGrow
+            <option value="bad">Неуд.</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="excellent">Отл.</option>
+          </select>
+        </Field>
+        <Field label="Примечание" optional>
+          <textarea
             rows={2}
             value={formData.generalNote}
             placeholder="доп. примечание"
-            onIonInput={(e) => handleInputChange('generalNote', e.detail.value!)}
+            onChange={(e) => handleInputChange('generalNote', e.target.value)}
           />
-        </IonItem>
-      </FormSection>
+        </Field>
+      </Section>
 
-      <FormSection icon={documentTextOutline} title="Заключение" accent="blue">
-        <IonItem>
-          <IonLabel position="stacked">Заключение</IonLabel>
-          <IonTextarea
-            autoGrow
+      <Section step="06" title="Заключение" hint="Итог осмотра и что рекомендовать абоненту.">
+        <Field label="Заключение" optional>
+          <textarea
             rows={3}
             value={formData.conclusion}
             placeholder="итог осмотра"
-            onIonInput={(e) => handleInputChange('conclusion', e.detail.value!)}
+            onChange={(e) => handleInputChange('conclusion', e.target.value)}
           />
-        </IonItem>
-        <IonItem>
-          <IonLabel position="stacked">Рекомендации абоненту</IonLabel>
-          <IonTextarea
-            autoGrow
+        </Field>
+        <Field label="Рекомендации абоненту" optional>
+          <textarea
             rows={3}
             value={formData.recommendations}
             placeholder="что рекомендовать"
-            onIonInput={(e) => handleInputChange('recommendations', e.detail.value!)}
+            onChange={(e) => handleInputChange('recommendations', e.target.value)}
           />
-        </IonItem>
-      </FormSection>
+        </Field>
+      </Section>
 
-      <FormSection icon={createOutline} title="Подписи (отметка в акте)" accent="stone">
-        <IonItem>
-          <IonCheckbox
-            slot="start"
+      <Section step="07" title="Подписи" hint="Отметки после подписи на бумаге.">
+        <label className={styles.check}>
+          <input
+            type="checkbox"
             checked={formData.inspectorSignature}
-            onIonChange={(e) => handleInputChange('inspectorSignature', e.detail.checked)}
+            onChange={(e) => handleInputChange('inspectorSignature', e.target.checked)}
           />
-          <IonLabel>Представитель ГРО подписал (после подписи на бумаге)</IonLabel>
-        </IonItem>
-        <IonItem>
-          <IonCheckbox
-            slot="start"
+          <span>Представитель ГРО подписал (после подписи на бумаге)</span>
+        </label>
+        <label className={styles.check}>
+          <input
+            type="checkbox"
             checked={formData.subscriberSignature}
-            onIonChange={(e) => handleInputChange('subscriberSignature', e.detail.checked)}
+            onChange={(e) => handleInputChange('subscriberSignature', e.target.checked)}
           />
-          <IonLabel>Абонент подписал</IonLabel>
-        </IonItem>
-      </FormSection>
+          <span>Абонент подписал</span>
+        </label>
+      </Section>
 
-      <div className={styles.actions}>
-        <IonButton expand="block" className={styles.actionBtn} fill="solid" color="primary" onClick={handlePrint}>
-          <span className={styles.btnIcon} aria-hidden>
-            <IonIcon icon={printOutline} />
-          </span>
+      <div className={styles.footer}>
+        <button type="button" className={styles.ghost} onClick={handlePrint}>
           Печать
-        </IonButton>
+        </button>
+        {onSave && (
+          <button type="button" className={styles.save} disabled={saving} onClick={onSave}>
+            {saving ? 'Сохранение...' : 'Сохранить акт'}
+          </button>
+        )}
       </div>
 
       <IonToast
@@ -1053,19 +976,7 @@ const WorkCompleted: React.FC<WorkCompletedProps> = ({
     </>
   );
 
-  const body = (
-    <div className={embedded ? styles.embeddedRoot : styles.scrollPad}>
-      <div className={styles.leadCard}>
-        <span className={styles.leadIcon} aria-hidden>
-          <IonIcon icon={sparklesOutline} />
-        </span>
-        <p className={styles.leadText}>
-          Заполните поля ниже. Обязательные отмечены <span className={styles.reqMark}>*</span>.
-        </p>
-      </div>
-      {formInner}
-    </div>
-  );
+  const body = <div className={styles.page}>{formInner}</div>;
 
   const printModal = (
     <IonModal isOpen={isPrintModalOpen} onDidDismiss={() => setIsPrintModalOpen(false)}>

@@ -1,23 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { licsApi } from '../../api/licsApi';
+import { unwrapLic } from '../../domain/objects';
 import {
-  IonButton,
-  IonIcon,
-  IonInput,
-  IonItem,
-  IonLabel,
-  IonList,
-  IonSelect,
-  IonSelectOption,
-  IonTextarea,
-} from '@ionic/react';
-import { addOutline, closeCircle, trashOutline } from 'ionicons/icons';
-import {
+  accountMetersFromLic,
   createEmptyActMrrEquipment,
   normalizeActMrrEquipments,
   type ActMrrEquipment,
 } from '../../features/acts/utils/actMrrFromWorks';
-import styles from './ActMrrForm.module.css';
+import { useAuthStore } from '../../store/authStore';
+import { normalizeAddress } from '../../utils/formatters';
+import styles from './WorkCompleted.module.css';
 
 const OBJECT_TYPE_PRESETS = ['Жилой дом', 'Квартира', 'Гараж', 'Баня'] as const;
 const OBJECT_TYPE_OTHER = 'Другое';
@@ -42,9 +35,7 @@ function resolveObjectTypeFields(objectTypeRaw: string, otherRaw = ''): {
 } {
   const value = String(objectTypeRaw || '').trim();
   const other = String(otherRaw || '').trim();
-  if (!value) {
-    return { object_type: '', object_type_other: other };
-  }
+  if (!value) return { object_type: '', object_type_other: other };
   if ((OBJECT_TYPE_PRESETS as readonly string[]).includes(value)) {
     return { object_type: value, object_type_other: '' };
   }
@@ -54,13 +45,7 @@ function resolveObjectTypeFields(objectTypeRaw: string, otherRaw = ''): {
   };
 }
 
-function SignaturePad({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (val: string) => void;
-}) {
+function SignaturePad({ value, onChange }: { value: string; onChange: (val: string) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
 
@@ -71,33 +56,37 @@ function SignaturePad({
     canvas.height = 160;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.strokeStyle = '#000000';
+      ctx.strokeStyle = '#182e78';
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
     }
   }, []);
 
-  const startDrawing = (e: any) => {
+  const point = (e: React.MouseEvent | React.TouchEvent) => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    setIsDrawing(true);
-    const ctx = canvas.getContext('2d');
+    if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    ctx?.beginPath();
-    ctx?.moveTo(clientX - rect.left, clientY - rect.top);
+    const src = 'touches' in e ? e.touches[0] : e;
+    if (!src) return null;
+    return { x: src.clientX - rect.left, y: src.clientY - rect.top };
   };
 
-  const draw = (e: any) => {
-    if (!isDrawing) return;
+  const startDrawing = (e: React.MouseEvent | React.TouchEvent) => {
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!ctx || !canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    ctx.lineTo(clientX - rect.left, clientY - rect.top);
+    const pos = point(e);
+    if (!canvas || !pos) return;
+    setIsDrawing(true);
+    const ctx = canvas.getContext('2d');
+    ctx?.beginPath();
+    ctx?.moveTo(pos.x, pos.y);
+  };
+
+  const draw = (e: React.MouseEvent | React.TouchEvent) => {
+    if (!isDrawing) return;
+    const pos = point(e);
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx || !pos) return;
+    ctx.lineTo(pos.x, pos.y);
     ctx.stroke();
   };
 
@@ -106,15 +95,6 @@ function SignaturePad({
     setIsDrawing(false);
     const canvas = canvasRef.current;
     if (canvas) onChange(canvas.toDataURL('image/png'));
-  };
-
-  const clear = () => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (ctx && canvas) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      onChange('');
-    }
   };
 
   const dataUrl =
@@ -128,9 +108,9 @@ function SignaturePad({
     return (
       <div className={styles.signPreview}>
         <img src={dataUrl} alt="Подпись" />
-        <IonButton fill="clear" color="danger" size="small" className={styles.signClear} onClick={() => onChange('')}>
-          <IonIcon slot="icon-only" icon={closeCircle} />
-        </IonButton>
+        <button type="button" className={styles.signClear} onClick={() => onChange('')}>
+          Очистить
+        </button>
       </div>
     );
   }
@@ -149,14 +129,62 @@ function SignaturePad({
           onTouchMove={draw}
           onTouchEnd={endDrawing}
         />
-        {!isDrawing && !dataUrl && <div className={styles.signHint}>Расписаться</div>}
+        {!isDrawing && !dataUrl ? <div className={styles.signHint}>Расписаться</div> : null}
       </div>
       <div className={styles.signActions}>
-        <IonButton fill="clear" size="small" color="medium" onClick={clear}>
+        <button type="button" onClick={() => onChange('')}>
           Очистить
-        </IonButton>
+        </button>
       </div>
     </div>
+  );
+}
+
+function Section({
+  step,
+  title,
+  hint,
+  children,
+}: {
+  step: string;
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={styles.section}>
+      <div className={styles.sectionHead}>
+        <span className={styles.step}>{step}</span>
+        <div>
+          <h2>{title}</h2>
+          {hint ? <p>{hint}</p> : null}
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Field({
+  label,
+  required,
+  optional,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  optional?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className={styles.field}>
+      <span>
+        {label}
+        {required ? <b>*</b> : null}
+        {optional ? <em>необязательно</em> : null}
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -168,13 +196,12 @@ function toFormValues(initialData: Record<string, unknown>): ActMrrFormValues {
     }
     return '';
   };
-
-  const objectSource =
-    String(initialData.object_type || '').trim() || String(initialData.mr_object || '').trim();
-  const objectFields = resolveObjectTypeFields(
-    objectSource,
-    String(initialData.object_type_other || '')
-  );
+  const objectSource = String(initialData.object_type || '').trim() || String(initialData.mr_object || '').trim();
+  const objectFields = resolveObjectTypeFields(objectSource, String(initialData.object_type_other || ''));
+  const address =
+    typeof initialData.object_address === 'string'
+      ? initialData.object_address
+      : normalizeAddress(initialData.object_address) || '';
 
   return {
     act_number: String(initialData.act_number || ''),
@@ -183,10 +210,7 @@ function toFormValues(initialData: Record<string, unknown>): ActMrrFormValues {
     owner_phone: String(initialData.owner_phone || ''),
     object_type: objectFields.object_type,
     object_type_other: objectFields.object_type_other,
-    object_address:
-      typeof initialData.object_address === 'string'
-        ? initialData.object_address
-        : String(initialData.object_address || ''),
+    object_address: address,
     technician_name: String(initialData.technician_name || ''),
     technician_signature: sign(initialData.technician_signature),
     owner_signature: sign(initialData.owner_signature),
@@ -194,34 +218,74 @@ function toFormValues(initialData: Record<string, unknown>): ActMrrFormValues {
   };
 }
 
+function sameDevice(left: ActMrrEquipment, right: ActMrrEquipment) {
+  const id = left.equip_id && right.equip_id && left.equip_id.toLowerCase() === right.equip_id.toLowerCase();
+  const number = left.number && right.number && left.number.toLowerCase() === right.number.toLowerCase();
+  return Boolean(id || number);
+}
+
 export const ActMrrForm: React.FC<{
   initialData?: Record<string, unknown>;
   onSave: (data: ActMrrFormValues) => void;
-}> = ({ initialData, onSave }) => {
+}> = ({ initialData = {}, onSave }) => {
+  const token = useAuthStore((s) => s.token);
+  const licCode = String(initialData.lic || initialData.personalAccount || '').trim();
   const {
     control,
     handleSubmit,
     reset,
     watch,
     getValues,
+    setValue,
     formState: { errors },
   } = useForm<ActMrrFormValues>({
-    defaultValues: toFormValues(initialData || {}),
+    defaultValues: toFormValues(initialData),
   });
-
-  const { fields, append, remove } = useFieldArray({
-    control,
-    name: 'equipments',
-  });
-
+  const { fields, append, remove, replace } = useFieldArray({ control, name: 'equipments' });
   const objectType = watch('object_type');
-  const isOtherObjectType = objectType === OBJECT_TYPE_OTHER;
+  const equipments = watch('equipments');
+  const [account, setAccount] = useState<ActMrrEquipment[]>([]);
+  const [accountLoading, setAccountLoading] = useState(false);
+  const seeded = useRef(false);
 
   useEffect(() => {
-    if (initialData && Object.keys(initialData).length > 0) {
-      reset(toFormValues(initialData));
-    }
+    if (Object.keys(initialData).length > 0) reset(toFormValues(initialData));
   }, [initialData, reset]);
+
+  useEffect(() => {
+    if (!token || !licCode) {
+      setAccount([]);
+      return;
+    }
+    let cancelled = false;
+    setAccountLoading(true);
+    licsApi
+      .getLic(token, licCode)
+      .then((res) => {
+        if (!cancelled) setAccount(accountMetersFromLic(unwrapLic(res)));
+      })
+      .catch(() => {
+        if (!cancelled) setAccount([]);
+      })
+      .finally(() => {
+        if (!cancelled) setAccountLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, licCode]);
+
+  useEffect(() => {
+    if (!account.length || seeded.current) return;
+    if (getValues('equipments').length > 0) {
+      seeded.current = true;
+      return;
+    }
+    replace(account.map((row) => createEmptyActMrrEquipment(row)));
+    seeded.current = true;
+  }, [account, getValues, replace]);
+
+  const unused = account.filter((item) => !equipments.some((row) => sameDevice(row, item)));
 
   const submit = (data: ActMrrFormValues) => {
     const resolved = resolveObjectTypeFields(data.object_type, data.object_type_other);
@@ -235,292 +299,263 @@ export const ActMrrForm: React.FC<{
   };
 
   return (
-    <form className={styles.form} onSubmit={handleSubmit(submit)}>
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>Данные акта</h3>
-        <IonList lines="full">
-          <IonItem>
-            <IonLabel position="stacked">
-              Номер акта <span className={styles.req}>*</span>
-            </IonLabel>
-            <Controller
-              name="act_number"
-              control={control}
-              rules={{ required: true }}
-              render={({ field }) => (
-                <IonInput value={field.value} readonly onIonInput={(e) => field.onChange(e.detail.value || '')} />
-              )}
-            />
-          </IonItem>
-          <IonItem>
-            <IonLabel position="stacked">
-              Дата акта <span className={styles.req}>*</span>
-            </IonLabel>
+    <form className={styles.page} onSubmit={handleSubmit(submit)}>
+      <Section step="01" title="Данные акта" hint="Номер выдаёт система, дату можно поправить.">
+        <div className={styles.pair}>
+          <Field label="Номер акта" required>
+            <Controller name="act_number" control={control} rules={{ required: true }} render={({ field }) => <input value={field.value} readOnly />} />
+          </Field>
+          <Field label="Дата акта" required>
             <Controller
               name="act_date"
               control={control}
               rules={{ required: true }}
-              render={({ field }) => (
-                <IonInput
-                  type="date"
-                  value={field.value}
-                  onIonInput={(e) => field.onChange(e.detail.value || '')}
-                />
-              )}
+              render={({ field }) => <input type="date" value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
             />
-          </IonItem>
-        </IonList>
-      </section>
+          </Field>
+        </div>
+      </Section>
 
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>Абонент / объект</h3>
-        <IonList lines="full">
-          <IonItem>
-            <IonLabel position="stacked">
-              ФИО абонента <span className={styles.req}>*</span>
-            </IonLabel>
+      <Section step="02" title="Абонент и объект" hint="Кто абонент и где стоит прибор.">
+        <div className={styles.pair}>
+          <Field label="ФИО абонента" required>
             <Controller
               name="owner_name"
               control={control}
               rules={{ required: true }}
-              render={({ field }) => (
-                <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-              )}
+              render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
             />
-          </IonItem>
-          <IonItem>
-            <IonLabel position="stacked">Телефон</IonLabel>
+          </Field>
+          <Field label="Телефон" optional>
             <Controller
               name="owner_phone"
               control={control}
-              render={({ field }) => (
-                <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-              )}
+              render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
             />
-          </IonItem>
-          <IonItem>
-            <IonLabel position="stacked">
-              Тип объекта <span className={styles.req}>*</span>
-            </IonLabel>
+          </Field>
+        </div>
+        <div className={styles.pair}>
+          <Field label="Тип объекта" required>
             <Controller
               name="object_type"
               control={control}
-              rules={{ required: 'Укажите тип объекта' }}
+              rules={{ required: true }}
               render={({ field }) => (
-                <IonSelect
-                  interface="popover"
-                  placeholder="Выберите тип"
-                  value={field.value || undefined}
-                  onIonChange={(e) => field.onChange(String(e.detail.value || ''))}
-                >
+                <select value={field.value} onChange={(e) => field.onChange(e.target.value)}>
+                  <option value="">Выберите тип</option>
                   {OBJECT_TYPE_PRESETS.map((opt) => (
-                    <IonSelectOption key={opt} value={opt}>
+                    <option key={opt} value={opt}>
                       {opt}
-                    </IonSelectOption>
+                    </option>
                   ))}
-                  <IonSelectOption value={OBJECT_TYPE_OTHER}>{OBJECT_TYPE_OTHER}</IonSelectOption>
-                </IonSelect>
+                  <option value={OBJECT_TYPE_OTHER}>{OBJECT_TYPE_OTHER}</option>
+                </select>
               )}
             />
-          </IonItem>
-          {isOtherObjectType && (
-            <IonItem>
-              <IonLabel position="stacked">
-                Укажите тип объекта <span className={styles.req}>*</span>
-              </IonLabel>
+          </Field>
+          {objectType === OBJECT_TYPE_OTHER ? (
+            <Field label="Укажите тип объекта" required>
               <Controller
                 name="object_type_other"
                 control={control}
                 rules={{
-                  validate: (v) => {
-                    if (getValues('object_type') !== OBJECT_TYPE_OTHER) return true;
-                    return !!String(v || '').trim() || 'Укажите тип объекта';
-                  },
+                  validate: (v) => getValues('object_type') !== OBJECT_TYPE_OTHER || !!String(v || '').trim(),
                 }}
                 render={({ field }) => (
-                  <IonInput
-                    value={field.value}
-                    placeholder="Свободный ввод"
-                    onIonInput={(e) => field.onChange(e.detail.value || '')}
-                  />
+                  <input value={field.value} placeholder="Свободный ввод" onChange={(e) => field.onChange(e.target.value)} />
                 )}
               />
-            </IonItem>
-          )}
-          <IonItem>
-            <IonLabel position="stacked">
-              Адрес объекта <span className={styles.req}>*</span>
-            </IonLabel>
-            <Controller
-              name="object_address"
-              control={control}
-              rules={{ required: true }}
-              render={({ field }) => (
-                <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-              )}
-            />
-          </IonItem>
-        </IonList>
-      </section>
+            </Field>
+          ) : null}
+        </div>
+        <Field label="Адрес объекта" required>
+          <Controller
+            name="object_address"
+            control={control}
+            rules={{ required: true }}
+            render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+          />
+        </Field>
+      </Section>
 
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>Приборы учёта</h3>
-        {fields.length === 0 && (
-          <p className={styles.error} style={{ color: '#64748b' }}>
-            Нет приборов. Добавьте вручную или откройте акт из заявки с табличной частью works.
+      <Section step="03" title="Оборудование" hint="Список с лицевого счёта. Свой прибор добавить нельзя.">
+        <div className={styles.cardHead}>
+          <h3 className={styles.cardTitle}>С лицевого счёта</h3>
+          <span className={styles.count}>{account.length}</span>
+        </div>
+        {accountLoading ? (
+          <p className={styles.empty}>Данные получаются</p>
+        ) : account.length > 0 ? (
+          <div className={styles.chips}>
+            {account.map((item) => (
+              <span key={item.equip_id || item.number || item.model} className={styles.equipItem}>
+                {[item.model, item.number && `№ ${item.number}`].filter(Boolean).join(' ')}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className={styles.empty}>
+            {licCode ? 'Оборудований не найдено' : 'Оборудование появится, когда у заявки есть лицевой счёт.'}
           </p>
         )}
-        {fields.map((row, index) => (
-          <div className={styles.equipCard} key={row.id}>
-            <div className={styles.equipHead}>
-              <div className={styles.equipTitle}>Прибор {index + 1}</div>
-              <IonButton fill="clear" color="danger" size="small" onClick={() => remove(index)}>
-                <IonIcon slot="icon-only" icon={trashOutline} />
-              </IonButton>
-            </div>
-            <IonList lines="full">
-              <IonItem>
-                <IonLabel position="stacked">Марка / тип</IonLabel>
+      </Section>
+
+      <Section step="04" title="Приборы учёта" hint="Строка берётся из оборудования счёта. Показания и пломба заполняются здесь.">
+        <div className={styles.cardHead}>
+          <h3 className={styles.cardTitle}>Строки акта</h3>
+          {unused.length > 0 ? (
+            <button type="button" className={styles.chip} onClick={() => append(createEmptyActMrrEquipment(unused[0]))}>
+              + Добавить прибор
+            </button>
+          ) : null}
+        </div>
+        {fields.length === 0 ? (
+          <p className={styles.empty}>Приборов пока нет. Добавьте строку из оборудования лицевого счёта.</p>
+        ) : (
+          fields.map((row, index) => (
+            <article key={row.id} className={styles.card}>
+              <div className={styles.cardHead}>
+                <h3 className={styles.cardTitle}>{equipments[index]?.model || `Прибор ${index + 1}`}</h3>
+                <button type="button" className={styles.trash} onClick={() => remove(index)}>
+                  Удалить
+                </button>
+              </div>
+              <Field label="Оборудование счёта">
                 <Controller
-                  name={`equipments.${index}.model`}
+                  name={`equipments.${index}.equip_id`}
                   control={control}
                   render={({ field }) => (
-                    <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-                  )}
-                />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Заводской №</IonLabel>
-                <Controller
-                  name={`equipments.${index}.number`}
-                  control={control}
-                  render={({ field }) => (
-                    <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-                  )}
-                />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Пломба (№, цвет)</IonLabel>
-                <Controller
-                  name={`equipments.${index}.seal`}
-                  control={control}
-                  render={({ field }) => (
-                    <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-                  )}
-                />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Поверка от (дата)</IonLabel>
-                <Controller
-                  name={`equipments.${index}.verify_date`}
-                  control={control}
-                  render={({ field }) => (
-                    <IonInput
-                      type="date"
+                    <select
                       value={field.value}
-                      onIonInput={(e) => field.onChange(e.detail.value || '')}
-                    />
+                      onChange={(e) => {
+                        const picked = e.target.value;
+                        const next = account.find((item) => (item.equip_id || item.number) === picked);
+                        if (!next) {
+                          field.onChange('');
+                          return;
+                        }
+                        const current = getValues(`equipments.${index}`);
+                        setValue(
+                          `equipments.${index}`,
+                          {
+                            ...createEmptyActMrrEquipment(next),
+                            seal: current.seal || next.seal,
+                            amount: current.amount || next.amount,
+                            conclusion: current.conclusion,
+                            flow: current.flow || next.flow,
+                            verify_date: current.verify_date || next.verify_date,
+                          },
+                          { shouldDirty: true }
+                        );
+                      }}
+                    >
+                      <option value="">Выберите оборудование</option>
+                      {account.map((item, itemIndex) => (
+                        <option key={`${item.equip_id || item.number}#${itemIndex}`} value={item.equip_id || item.number}>
+                          {[item.model, item.number && `№ ${item.number}`].filter(Boolean).join(' ')}
+                        </option>
+                      ))}
+                      {field.value && !account.some((item) => (item.equip_id || item.number) === field.value) ? (
+                        <option value={field.value}>{equipments[index]?.model || field.value}</option>
+                      ) : null}
+                    </select>
                   )}
                 />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Текущие показания (м³)</IonLabel>
-                <Controller
-                  name={`equipments.${index}.amount`}
-                  control={control}
-                  render={({ field }) => (
-                    <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-                  )}
-                />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Направление хода газа</IonLabel>
-                <Controller
-                  name={`equipments.${index}.flow`}
-                  control={control}
-                  render={({ field }) => (
-                    <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-                  )}
-                />
-              </IonItem>
-              <IonItem>
-                <IonLabel position="stacked">Заключение</IonLabel>
+              </Field>
+              <div className={styles.pair}>
+                <Field label="Марка / тип" optional>
+                  <Controller
+                    name={`equipments.${index}.model`}
+                    control={control}
+                    render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+                  />
+                </Field>
+                <Field label="Заводской №" optional>
+                  <Controller
+                    name={`equipments.${index}.number`}
+                    control={control}
+                    render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+                  />
+                </Field>
+              </div>
+              <div className={styles.pair}>
+                <Field label="Пломба" optional>
+                  <Controller
+                    name={`equipments.${index}.seal`}
+                    control={control}
+                    render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+                  />
+                </Field>
+                <Field label="Поверка от" optional>
+                  <Controller
+                    name={`equipments.${index}.verify_date`}
+                    control={control}
+                    render={({ field }) => (
+                      <input type="date" value={field.value} onChange={(e) => field.onChange(e.target.value)} />
+                    )}
+                  />
+                </Field>
+              </div>
+              <div className={styles.pair}>
+                <Field label="Текущие показания, м³" optional>
+                  <Controller
+                    name={`equipments.${index}.amount`}
+                    control={control}
+                    render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+                  />
+                </Field>
+                <Field label="Направление хода газа" optional>
+                  <Controller
+                    name={`equipments.${index}.flow`}
+                    control={control}
+                    render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+                  />
+                </Field>
+              </div>
+              <Field label="Заключение" optional>
                 <Controller
                   name={`equipments.${index}.conclusion`}
                   control={control}
                   render={({ field }) => (
-                    <IonTextarea
-                      autoGrow
-                      rows={2}
-                      value={field.value}
-                      onIonInput={(e) => field.onChange(e.detail.value || '')}
-                    />
+                    <textarea rows={2} value={field.value} onChange={(e) => field.onChange(e.target.value)} />
                   )}
                 />
-              </IonItem>
-              <Controller
-                name={`equipments.${index}.equip_id`}
-                control={control}
-                render={({ field }) => <input type="hidden" value={field.value} readOnly />}
-              />
-            </IonList>
-          </div>
-        ))}
+              </Field>
+            </article>
+          ))
+        )}
+      </Section>
 
-        <IonButton
-          expand="block"
-          fill="outline"
-          className={styles.addBtn}
-          onClick={() => append(createEmptyActMrrEquipment())}
-        >
-          <IonIcon slot="start" icon={addOutline} />
-          Добавить прибор
-        </IonButton>
-      </section>
+      <Section step="05" title="Подписи" hint="Представитель поставщика и абонент.">
+        <Field label="ФИО представителя поставщика" required>
+          <Controller
+            name="technician_name"
+            control={control}
+            rules={{ required: true }}
+            render={({ field }) => <input value={field.value} onChange={(e) => field.onChange(e.target.value)} />}
+          />
+        </Field>
+        <Field label="Подпись поставщика" optional>
+          <Controller
+            name="technician_signature"
+            control={control}
+            render={({ field }) => <SignaturePad value={field.value} onChange={field.onChange} />}
+          />
+        </Field>
+        <Field label="Подпись абонента" optional>
+          <Controller
+            name="owner_signature"
+            control={control}
+            render={({ field }) => <SignaturePad value={field.value} onChange={field.onChange} />}
+          />
+        </Field>
+      </Section>
 
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>Подписи</h3>
-        <IonList lines="full">
-          <IonItem>
-            <IonLabel position="stacked">
-              ФИО представителя поставщика <span className={styles.req}>*</span>
-            </IonLabel>
-            <Controller
-              name="technician_name"
-              control={control}
-              rules={{ required: true }}
-              render={({ field }) => (
-                <IonInput value={field.value} onIonInput={(e) => field.onChange(e.detail.value || '')} />
-              )}
-            />
-          </IonItem>
-          <IonItem>
-            <IonLabel position="stacked">Подпись поставщика</IonLabel>
-            <Controller
-              name="technician_signature"
-              control={control}
-              render={({ field }) => <SignaturePad value={field.value} onChange={field.onChange} />}
-            />
-          </IonItem>
-          <IonItem>
-            <IonLabel position="stacked">Подпись абонента</IonLabel>
-            <Controller
-              name="owner_signature"
-              control={control}
-              render={({ field }) => <SignaturePad value={field.value} onChange={field.onChange} />}
-            />
-          </IonItem>
-        </IonList>
-      </section>
-
-      {Object.keys(errors).length > 0 && (
-        <div className={styles.error}>Заполните обязательные поля</div>
-      )}
-
-      <div className={styles.fab}>
-        <IonButton expand="block" type="submit">
+      {Object.keys(errors).length > 0 ? <p className={styles.error}>Заполните обязательные поля</p> : null}
+      <div className={styles.footer}>
+        <button type="submit" className={styles.save}>
           Сохранить акт
-        </IonButton>
+        </button>
       </div>
     </form>
   );

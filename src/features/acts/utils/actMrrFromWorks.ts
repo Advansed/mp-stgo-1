@@ -37,7 +37,17 @@ export function createEmptyActMrrEquipment(partial?: Partial<ActMrrEquipment>): 
 }
 
 function pickWorksRows(source: unknown): unknown[] {
-  return pickArray(source, ['works', 'work_list', 'jobs', 'services_list']);
+  const rows = pickArray(source, ['works', 'work_list', 'jobs', 'services_list']);
+  if (rows.length) return rows;
+  if (!source || typeof source !== 'object') return [];
+  const raw = (source as Record<string, unknown>).works;
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function pickCounters(lic: unknown): unknown[] {
@@ -100,6 +110,17 @@ function matchedCounter(counters: unknown[], number: string, modelHint = ''): Re
   return findCounter(counters, number, modelHint) ?? (counters.length === 1 ? asObj(counters[0]) : null);
 }
 
+function findCounterByEquipId(counters: unknown[], equipId: string): Record<string, unknown> | null {
+  const key = normKey(equipId);
+  if (!key) return null;
+  for (const raw of counters) {
+    const c = asObj(raw);
+    const ids = [c.counterId, c.id, c.equip_id, c.equipId].map((value) => normKey(value));
+    if (ids.includes(key)) return c;
+  }
+  return null;
+}
+
 function equipmentFromCounter(raw: unknown): ActMrrEquipment {
   const c = asObj(raw);
   return createEmptyActMrrEquipment({
@@ -113,8 +134,35 @@ function equipmentFromCounter(raw: unknown): ActMrrEquipment {
   });
 }
 
+export function accountMetersFromLic(lic: unknown): ActMrrEquipment[] {
+  const counters = pickCounters(lic);
+  const fromCounters = counters.map(equipmentFromCounter).filter((row) => row.model || row.number || row.equip_id);
+  const devices = pickArray(lic, ['equipments', 'equips', 'equipment', 'devices', 'vdgo']);
+  const extras = devices
+    .map((raw) => {
+      const item = asObj(raw);
+      return createEmptyActMrrEquipment({
+        equip_id: str(item.id ?? item.equip_id),
+        model: str(item.tip ?? item.type ?? item.name ?? item.model ?? item.title),
+        number: str(item.number ?? item.code ?? item.serial ?? item.num),
+        seal: str(item.seal ?? item.seal_number),
+        verify_date: toIsoDate(dateText(item.verify_date ?? item.poverka_date)),
+      });
+    })
+    .filter((row) => row.model || row.number || row.equip_id);
+  const seen = new Set(fromCounters.map((row) => normKey(row.equip_id || row.number)));
+  const uniqueExtras = extras.filter((row) => {
+    const key = normKey(row.equip_id || row.number);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return [...fromCounters, ...uniqueExtras];
+}
+
 function fillEquipmentFromCounters(row: ActMrrEquipment, counters: unknown[]): ActMrrEquipment {
-  const matched = matchedCounter(counters, row.number, row.model);
+  const matched =
+    findCounterByEquipId(counters, row.equip_id) ?? matchedCounter(counters, row.number, row.model);
   if (!matched) return row;
   const fromCounter = equipmentFromCounter(matched);
   return {
@@ -163,6 +211,31 @@ function counterSeal(c: Record<string, unknown>): string {
   return str(c.seal ?? c.seal_number ?? c.sealNumber);
 }
 
+function sameId(left: string, right: string) {
+  return !!left && !!right && left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+function workEquipRef(work: unknown) {
+  const w = asObj(work);
+  return {
+    rowId: str(w.id),
+    equipId: str(w.equip_id ?? w.equipment_id),
+  };
+}
+
+/** Черновик снятия показаний и пломбирования мог записать id строки работы вместо equip_id. */
+function applyWorkEquipIds(rows: ActMrrEquipment[], works: unknown[]): ActMrrEquipment[] {
+  const refs = works.map(workEquipRef).filter((item) => item.equipId);
+  if (!refs.length) return rows;
+  return rows.map((row, index) => {
+    const swapped = refs.find((item) => sameId(item.rowId, row.equip_id));
+    if (swapped) return { ...row, equip_id: swapped.equipId };
+    if (row.equip_id) return row;
+    const sameIndex = refs[index];
+    return sameIndex ? { ...row, equip_id: sameIndex.equipId } : row;
+  });
+}
+
 function workToEquipment(work: unknown, counters: unknown[]): ActMrrEquipment {
   const w = asObj(work);
   const workNumber = str(w.number ?? w.num ?? w.serial ?? w.code);
@@ -173,7 +246,7 @@ function workToEquipment(work: unknown, counters: unknown[]): ActMrrEquipment {
   const factory = matched ? counterNumber(matched) : '';
 
   return createEmptyActMrrEquipment({
-    equip_id: str(w.id ?? w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
+    equip_id: str(w.equip_id ?? w.equipment_id ?? matched?.counterId ?? matched?.id),
     model: workModel || str(matched?.tip ?? matched?.name ?? matched?.model),
     number: factory || markedNumber(workModel) || workNumber,
     seal: matched ? counterSeal(matched) : '',
@@ -239,7 +312,7 @@ export function legacyMrFieldsToEquipments(data: Record<string, unknown>): ActMr
     const number = str(data[`mr${i}_number`]);
     const seal = str(data[`mr${i}_seal`]);
     const amount = str(data[`mr${i}_reading`]);
-    const verify_date = str(data[`mr${i}_verify_date`]);
+    const verify_date = toIsoDate(str(data[`mr${i}_verify_date`]));
     const flow = str(data[`mr${i}_flow`]);
     if (!model && !number && !seal && !amount && !verify_date && !flow) continue;
     out.push(
@@ -263,21 +336,58 @@ export function normalizeActMrrEquipments(raw: unknown): ActMrrEquipment[] {
   return raw.map((row) => {
     const r = asObj(row);
     return createEmptyActMrrEquipment({
-      equip_id: str(r.equip_id ?? r.id),
+      equip_id: str(r.equip_id ?? r.equipment_id),
       model: str(r.model),
       number: str(r.number),
       seal: str(r.seal),
       amount: str(r.amount ?? r.reading),
       conclusion: str(r.conclusion),
-      verify_date: str(r.verify_date ?? r.verifyDate),
+      verify_date: toIsoDate(str(r.verify_date ?? r.verifyDate)),
       flow: str(r.flow),
     });
   });
 }
 
+/** Пустые поля строки добираем из legacy, уже введённые не затираем. equip_id оболочки сохраняем. */
+function mergeEquipmentRow(row: ActMrrEquipment, legacy: ActMrrEquipment): ActMrrEquipment {
+  return createEmptyActMrrEquipment({
+    equip_id: row.equip_id || legacy.equip_id,
+    model: row.model || legacy.model,
+    number: row.number || legacy.number,
+    seal: row.seal || legacy.seal,
+    amount: row.amount || legacy.amount,
+    conclusion: row.conclusion || legacy.conclusion,
+    verify_date: row.verify_date || legacy.verify_date,
+    flow: row.flow || legacy.flow,
+  });
+}
+
+function mergeEquipmentsWithLegacy(rows: ActMrrEquipment[], legacy: ActMrrEquipment[]): ActMrrEquipment[] {
+  if (!legacy.length) return rows;
+  const len = Math.max(rows.length, legacy.length);
+  const out: ActMrrEquipment[] = [];
+  for (let i = 0; i < len; i++) {
+    const row = rows[i];
+    const leg = legacy[i];
+    if (!row) {
+      if (leg) out.push(leg);
+      continue;
+    }
+    out.push(leg ? mergeEquipmentRow(row, leg) : row);
+  }
+  return out;
+}
+
+function legacyEquipmentsFromFlat(data: Record<string, unknown>): ActMrrEquipment[] {
+  const legacy = legacyMrFieldsToEquipments(data);
+  if (legacy.length) return legacy;
+  return legacyPlombFieldsToEquipments(data);
+}
+
 /**
  * Строит equipments из works заявки + counters ЛС.
- * Непустой `equipments` считаем уже заданным (сервер/сохранение).
+ * Строка только с equip_id — пустая оболочка: в неё переносятся mr1_* / meter_*.
+ * Заполненная строка не затирается старыми полями.
  * Пустой массив не блокирует prefill из works+LIC.
  * Если works пуст — строки берутся из счётчиков лицевого счёта.
  */
@@ -287,21 +397,80 @@ export function buildActMrrEquipments(
   lic?: unknown
 ): ActMrrEquipment[] {
   const counters = pickCounters(lic);
-
-  if (Array.isArray(data.equipments) && data.equipments.length > 0) {
-    return normalizeActMrrEquipments(data.equipments).map((row) => fillEquipmentFromCounters(row, counters));
-  }
-
-  const legacy = legacyMrFieldsToEquipments(data);
-  if (legacy.length) return legacy.map((row) => fillEquipmentFromCounters(row, counters));
-
-  const legacyPlomb = legacyPlombFieldsToEquipments(data);
-  if (legacyPlomb.length) return legacyPlomb.map((row) => fillEquipmentFromCounters(row, counters));
+  const withCounters = (rows: ActMrrEquipment[]) => rows.map((row) => fillEquipmentFromCounters(row, counters));
 
   const works = pickWorksRows(invoice ?? data);
+
+  if (Array.isArray(data.equipments) && data.equipments.length > 0) {
+    const rows = applyWorkEquipIds(normalizeActMrrEquipments(data.equipments), works);
+    const merged = mergeEquipmentsWithLegacy(rows, legacyEquipmentsFromFlat(data));
+    return withCounters(merged);
+  }
+
+  const legacy = legacyEquipmentsFromFlat(data);
+  if (legacy.length) return withCounters(applyWorkEquipIds(legacy, works));
+
   if (!works.length) return counters.map(equipmentFromCounter);
 
   return works.map((w) => workToEquipment(w, counters));
+}
+
+export const LEGACY_METER_FIELD_KEYS = [
+  'mr1_model',
+  'mr1_number',
+  'mr1_seal',
+  'mr1_verify_date',
+  'mr1_reading',
+  'mr1_flow',
+  'mr2_model',
+  'mr2_number',
+  'mr2_seal',
+  'mr2_verify_date',
+  'mr2_reading',
+  'mr2_flow',
+  'mr3_model',
+  'mr3_number',
+  'mr3_seal',
+  'mr3_verify_date',
+  'mr3_reading',
+  'mr3_flow',
+  'mr_conclusion',
+  'meter_model',
+  'meter_number',
+  'meter_reading',
+  'seal_number',
+  'note',
+  'meter2_model',
+  'meter2_number',
+  'meter2_reading',
+  'meter2_seal_number',
+  'meter2_note',
+  'meter3_model',
+  'meter3_number',
+  'meter3_reading',
+  'meter3_seal_number',
+  'meter3_note',
+  'm1_model',
+  'm1_number',
+  'm1_seal_number',
+  'm1_note',
+  'm1_reading',
+  'm2_model',
+  'm2_number',
+  'm2_seal_number',
+  'm2_note',
+  'm2_reading',
+  'm3_model',
+  'm3_number',
+  'm3_seal_number',
+  'm3_note',
+  'm3_reading',
+] as const;
+
+function omitLegacyMeterFields(data: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...data };
+  for (const key of LEGACY_METER_FIELD_KEYS) delete next[key];
+  return next;
 }
 
 /** Подмешивает equipments в initialData для actmrr и actplomb. */
@@ -311,50 +480,23 @@ export function applyActMrrEquipments(
   lic?: unknown
 ): Record<string, unknown> {
   const equipments = buildActMrrEquipments(data, invoice, lic);
-  const next = { ...data, equipments };
-  // не тащим старые flat-ключи в форму
-  for (let i = 1; i <= 3; i++) {
-    delete next[`mr${i}_model`];
-    delete next[`mr${i}_number`];
-    delete next[`mr${i}_seal`];
-    delete next[`mr${i}_verify_date`];
-    delete next[`mr${i}_reading`];
-    delete next[`mr${i}_flow`];
-  }
-  delete next.mr_conclusion;
-  for (const key of [
-    'meter_model',
-    'meter_number',
-    'meter_reading',
-    'seal_number',
-    'note',
-    'meter2_model',
-    'meter2_number',
-    'meter2_reading',
-    'meter2_seal_number',
-    'meter2_note',
-    'meter3_model',
-    'meter3_number',
-    'meter3_reading',
-    'meter3_seal_number',
-    'meter3_note',
-    'm1_model',
-    'm1_number',
-    'm1_seal_number',
-    'm1_note',
-    'm1_reading',
-    'm2_model',
-    'm2_number',
-    'm2_seal_number',
-    'm2_note',
-    'm2_reading',
-    'm3_model',
-    'm3_number',
-    'm3_seal_number',
-    'm3_note',
-    'm3_reading',
-  ]) {
-    delete next[key];
-  }
-  return next;
+  return omitLegacyMeterFields({ ...data, equipments });
+}
+
+/**
+ * Details для сохранения actmrr/actplomb.
+ * Поля формы перекрывают сохранённый акт, пустая оболочка equipments забирает старые mrN_*.
+ * В уходящий документ эти поля не попадают.
+ */
+export function prepareEquipmentsActDetails(
+  stored: Record<string, unknown>,
+  form: Record<string, unknown>,
+  invoice?: unknown,
+  lic?: unknown
+): Record<string, unknown> {
+  const migrated = applyActMrrEquipments({ ...stored, ...form }, invoice, lic);
+  return omitLegacyMeterFields({
+    ...form,
+    equipments: migrated.equipments,
+  });
 }

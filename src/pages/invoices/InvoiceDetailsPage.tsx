@@ -33,6 +33,7 @@ import {
   checkmarkDoneOutline,
   chatbubbleOutline,
 } from 'ionicons/icons';
+import { invoiceTaskLabel } from '../../domain/invoiceTask';
 import { invoicesApi } from '../../api/invoicesApi';
 import { useInvoiceStore } from '../../store/invoiceStore';
 import { useAuthStore } from '../../store/authStore';
@@ -167,14 +168,17 @@ export const InvoiceDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const history = useHistory();
   const token = useAuthStore((s) => s.token);
-  const { list, loading, loadInvoices, setInvoiceStatus } = useInvoiceStore();
+  const { list, history: historyInvoices, loading, loadInvoices, loadHistory, setInvoiceStatus } = useInvoiceStore();
   const addLicToUser = useLicsStore((s) => s.addLicToUser);
   const fetchLicByCode = useLicsStore((s) => s.fetchByCode);
   const fetchLics = useLicsStore((s) => s.fetchLics);
   const licByCode = useLicsStore((s) => s.byCode);
   const licList = useLicsStore((s) => s.list);
 
-  const invoice = useMemo(() => list.find((i) => i.id === id), [list, id]);
+  const invoice = useMemo(
+    () => list.find((i) => i.id === id) ?? historyInvoices.find((i) => i.id === id),
+    [list, historyInvoices, id]
+  );
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [addingLic, setAddingLic] = useState(false);
@@ -215,8 +219,9 @@ export const InvoiceDetailsPage: React.FC = () => {
   useEffect(() => {
     if (!invoice && token) {
       loadInvoices(token);
+      loadHistory(token);
     }
-  }, [invoice, token, loadInvoices]);
+  }, [invoice, token, loadInvoices, loadHistory]);
 
   useEffect(() => {
     if (!token || !hasLic) return;
@@ -273,7 +278,7 @@ export const InvoiceDetailsPage: React.FC = () => {
   const licLabel = hasLic ? licCode : 'Нет';
   const address = invoice.addressText || 'Адрес не указан';
   const objectType = inferObjectType(invoice.addressText);
-  const service = invoice.service || 'Нет описания';
+  const service = invoiceTaskLabel(invoice.work_type, invoice.service) || 'Нет описания';
   const status = invoice.status || STATUS_ASSIGNED;
   const statusKind = getStatusKind(status);
   const isDone = statusKind === 'done';

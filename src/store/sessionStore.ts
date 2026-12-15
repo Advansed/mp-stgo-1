@@ -102,7 +102,17 @@ export const useSessionStore = create<SessionState>()(
         }
 
         set({ action: 'closing', error: null });
-        const res = await sessionApi.closeSession(token);
+        let sessionId = get().session?.id;
+        if (!sessionId) {
+          const current = await sessionApi.getSession(token);
+          if (useAuthStore.getState().token !== token) {
+            if (get().action === 'closing') set({ action: 'idle' });
+            return { success: false };
+          }
+          const state = readSessionState(current);
+          if (state.state === 'open') sessionId = state.session.id;
+        }
+        const res = await sessionApi.closeSession(token, sessionId);
         if (useAuthStore.getState().token !== token) {
           if (get().action === 'closing') set({ action: 'idle' });
           return { success: false };

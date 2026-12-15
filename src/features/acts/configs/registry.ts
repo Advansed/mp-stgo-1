@@ -363,7 +363,7 @@ export const ACT_TEMPLATES_REGISTRY: Record<string, ActTemplateConfig> = {
 
   work_completed_to: {
     type: 'work_completed_to',
-    name: 'Акт выполненных работ ТО',
+    name: 'Акт выполненных работ заявок',
     fields: [
       { section: 'Реквизиты', key: 'act_number', label: 'Номер акта', type: 'string', required: true },
       { section: 'Реквизиты', key: 'act_date', label: 'Дата акта', type: 'date', required: true },

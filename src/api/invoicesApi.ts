@@ -4,11 +4,24 @@ import { normalizeInvoice } from '../domain/normalizers';
 import { API_METHODS } from './endpoints';
 import type { Invoice } from '../domain/types';
 
+const isFinishedInvoice = (invoice: Invoice) => {
+  const status = String(invoice.status || '').toLowerCase();
+  return status.includes('заверш') || status.includes('выполнен');
+};
+
 export const invoicesApi = {
   fetchAll: async (token: string): Promise<Invoice[]> => {
     const res = await post(API_METHODS.INVOICES, { token });
     if (res.success && Array.isArray(res.data)) {
       return res.data.map(normalizeInvoice);
+    }
+    return [];
+  },
+
+  fetchHistory: async (token: string): Promise<Invoice[]> => {
+    const res = await post(API_METHODS.INVOICES, { token, history: true });
+    if (res.success && Array.isArray(res.data)) {
+      return res.data.map(normalizeInvoice).filter(isFinishedInvoice);
     }
     return [];
   },

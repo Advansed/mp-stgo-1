@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Redirect, Route } from 'react-router-dom';
 import { IonTabs, IonRouterOutlet, IonTabBar, IonTabButton, IonIcon, IonLabel } from '@ionic/react';
-import { documentsOutline, walletOutline, settingsOutline } from 'ionicons/icons';
+import { documentsOutline, timeOutline, walletOutline, settingsOutline } from 'ionicons/icons';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { ShiftGate, ShiftPending } from '../../components/ShiftGate';
 
 import { InvoicesListPage } from '../invoices/InvoicesListPage';
+import { HistoryInvoicesPage } from '../invoices/HistoryInvoicesPage';
 import { InvoiceDetailsPage } from '../invoices/InvoiceDetailsPage';
 import { InvoiceAddressPage } from '../invoices/InvoiceAddressPage';
 import { LicsListPage } from '../lics/LicsListPage';
@@ -67,6 +68,7 @@ export const TabsLayout: React.FC = () => {
         <Route exact path="/app/invoices/:id/address" component={InvoiceAddressPage} />
         <Route exact path="/app/invoices/:id" component={InvoiceDetailsPage} />
         <Route exact path="/app/invoices" component={InvoicesListPage} />
+        <Route exact path="/app/history" component={HistoryInvoicesPage} />
         
         {/* === ЛИЦЕВЫЕ === */}
         <Route exact path="/app/lics/:code" component={LicDetailsPage} />
@@ -84,6 +86,11 @@ export const TabsLayout: React.FC = () => {
         <IonTabButton tab="invoices" href="/app/invoices">
           <IonIcon icon={documentsOutline} />
           <IonLabel>Заявки</IonLabel>
+        </IonTabButton>
+
+        <IonTabButton tab="history" href="/app/history">
+          <IonIcon icon={timeOutline} />
+          <IonLabel>История</IonLabel>
         </IonTabButton>
 
         <IonTabButton tab="lics" href="/app/lics">

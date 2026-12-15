@@ -30,8 +30,13 @@ import {
   countWcToServiceSlots,
   trimWcToServiceFields,
 } from '../../features/acts/utils/wcToFromWorks';
-import { applyActMrrEquipments } from '../../features/acts/utils/actMrrFromWorks';
+import {
+  applyActMrrEquipments,
+  LEGACY_METER_FIELD_KEYS,
+  prepareEquipmentsActDetails,
+} from '../../features/acts/utils/actMrrFromWorks';
 import WorkCompleted, { type WorkCompletedFormHandle } from './WorkCompleted';
+import WorkCompletedRequests from './WorkCompletedRequests';
 import { ActMrrForm } from './ActMrrForm';
 import { useWorkCompletedActSave } from './useWorkCompletedActSave';
 import { useWorkCompletedInitialValues } from './useWorkCompletedInitialValues';
@@ -63,7 +68,9 @@ export const ActEditPage: React.FC = () => {
     setCurrentAct,
   } = useActsStore();
 
-  const invoiceFromStore = useInvoiceStore((s) => s.list.find((i) => String(i.id) === String(id)));
+  const invoiceFromStore = useInvoiceStore(
+    (s) => s.list.find((i) => String(i.id) === String(id)) || s.history.find((i) => String(i.id) === String(id))
+  );
   const licId = String(invoiceFromStore?.lic_id || '').trim();
   const ensureInvoiceById = useInvoiceStore((s) => s.ensureById);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
@@ -89,6 +96,7 @@ export const ActEditPage: React.FC = () => {
 
   const template = actType ? ACT_TEMPLATES[actType] : undefined;
   const isWorkCompleted = actType === 'work_completed';
+  const isWorkCompletedTo = actType === 'work_completed_to';
   const isEquipmentsAct = actType === 'actmrr' || actType === 'actplomb';
   const workCompletedFormRef = useRef<WorkCompletedFormHandle>(null);
 
@@ -291,14 +299,23 @@ export const ActEditPage: React.FC = () => {
     // ID берём от черновика (NEW) или из URL (EDIT)
     const realId = currentAct?.id || (!isNew ? actId : undefined);
 
+    let details: Record<string, unknown> = data;
+    if (isEquipmentsAct) {
+      const stored: Record<string, unknown> = { ...toDetailsObject(currentAct?.details) };
+      const root = (currentAct || {}) as Record<string, unknown>;
+      for (const key of LEGACY_METER_FIELD_KEYS) {
+        if (stored[key] == null || stored[key] === '') stored[key] = root[key];
+      }
+      details = prepareEquipmentsActDetails(stored, data, cleanInvoice, licObj);
+    }
+
     const payload = {
-      ...data,
+      ...details,
       invoice_id: id,
       lic_id: licId,
       type: actType,
       id: realId,
-      // на всякий — details всегда полный объект формы
-      details: data,
+      details,
     };
 
     try {
@@ -422,30 +439,31 @@ export const ActEditPage: React.FC = () => {
         </IonToolbar>
       </IonHeader>
 
-      <IonContent fullscreen style={{ '--background': 'var(--stng-bg)' }}>
+      <IonContent fullscreen style={{ '--background': '#f8fafc' }}>
         {isWorkCompleted ? (
-          <>
-            <div className="actEditWcWrap">
-              <WorkCompleted
-                key={String(currentAct?.id || actId || 'wc')}
-                embedded
-                formRef={workCompletedFormRef}
-                defaultBackHref={`/app/invoices/${id}/acts`}
-                initialActDate={workCompletedInitialValues?.act_date}
-                initialValues={workCompletedInitialValues}
-                serverActNumber={currentAct?.act_number}
-              />
-            </div>
-
-            <div className="actEditFab">
-              <IonButton expand="block" onClick={() => saveWorkCompleted()} disabled={savingWorkCompleted}>
-                {savingWorkCompleted ? <IonSpinner name="crescent" slot="start" /> : null}
-                Сохранить акт
-              </IonButton>
-            </div>
-          </>
+          <div className="actEditWcWrap">
+            <WorkCompleted
+              key={String(currentAct?.id || actId || 'wc')}
+              embedded
+              formRef={workCompletedFormRef}
+              defaultBackHref={`/app/invoices/${id}/acts`}
+              initialActDate={workCompletedInitialValues?.act_date}
+              initialValues={workCompletedInitialValues}
+              serverActNumber={currentAct?.act_number}
+              onSave={() => saveWorkCompleted()}
+              saving={savingWorkCompleted}
+            />
+          </div>
+        ) : isWorkCompletedTo ? (
+          <div className="actEditWcWrap">
+            <WorkCompletedRequests
+              key={String(currentAct?.id || actId || 'wc-to')}
+              initialData={initialData || {}}
+              onSave={handleSave}
+            />
+          </div>
         ) : isEquipmentsAct ? (
-          <div className="actEditBody">
+          <div className="actEditWcWrap">
             <ActMrrForm
               key={String(currentAct?.id || initialData?.act_number || (isNew ? actType : actId) || 'mrr')}
               initialData={initialData || {}}
