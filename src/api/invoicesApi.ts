@@ -46,6 +46,22 @@ export const invoicesApi = {
     return invoicesApi.setStatus(token, id, 'Завершено', completeText);
   },
 
+  listWorkers: async (token: string) => {
+    const res = await post<Array<{ id?: string; name?: string; role?: string }>>(API_METHODS.WORKERS, { token });
+    const rows = Array.isArray(res.data) ? res.data : [];
+    return rows
+      .map((row) => ({
+        id: String(row?.id || ''),
+        name: String(row?.name || ''),
+        role: String(row?.role || ''),
+      }))
+      .filter((row) => row.id);
+  },
+
+  saveInvoice: async (token: string, payload: Record<string, unknown>) => {
+    return post(API_METHODS.SET_INVOICE, { token, ...payload });
+  },
+
   setStatus: async (
     token: string,
     id: string,

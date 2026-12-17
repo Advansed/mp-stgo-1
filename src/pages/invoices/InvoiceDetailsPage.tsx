@@ -13,46 +13,123 @@ import {
   IonSpinner,
   IonToast,
   IonModal,
-  IonTextarea,
 } from '@ionic/react';
-import {
-  locationOutline,
-  callOutline,
-  documentTextOutline,
-  arrowForwardOutline,
-  personOutline,
-  timeOutline,
-  createOutline,
-  mapOutline,
-  alertCircleOutline,
-  chevronDownOutline,
-  walletOutline,
-  listOutline,
-  playOutline,
-  pauseOutline,
-  checkmarkDoneOutline,
-  chatbubbleOutline,
-} from 'ionicons/icons';
-import { invoiceTaskLabel } from '../../domain/invoiceTask';
+import { alertCircleOutline, chevronDownOutline } from 'ionicons/icons';
 import { invoicesApi } from '../../api/invoicesApi';
+import { licsApi } from '../../api/licsApi';
+import { getWorks, getWorkTypes, type PriceWork, type WorkKind } from '../../api/worksApi';
+import { pickArray, unwrapLic } from '../../domain/objects';
 import { useInvoiceStore } from '../../store/invoiceStore';
 import { useAuthStore } from '../../store/authStore';
 import { useLicsStore } from '../../store/licsStore';
-import { inferObjectType } from '../../utils/formatters';
 import { getLicCode } from '../../utils/licsFormat';
-import {
-  formatSum,
-  getLicDisplay,
-  getWorkSubtitle,
-  getWorkTitle,
-  invoicePayAmount,
-  LicDebtRows,
-  pickWorks,
-  WorkDetailRows,
-} from './InvoiceLicBlock';
+import { equipLabel, licEquipmentItems } from '../acts/WorkCompletedRequests';
+import { formatSum, getLicDisplay, invoicePayAmount, LicDebtRows } from './InvoiceLicBlock';
+import styles from '../acts/WorkCompleted.module.css';
 import './InvoiceDetailsPage.css';
 
-type SectionAccent = 'default' | 'address' | 'task' | 'debt' | 'work';
+const BASE_STATUSES = ['Назначен', 'В работе', 'Отложено', 'Завершено'] as const;
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type WorkRow = {
+  id: string;
+  equip_id: string;
+  work_id: string;
+  work: string;
+  equipment: string;
+  counter_id: string;
+  counter: string;
+  amount: number;
+  price: number;
+  sum: number;
+  sum_vat: number;
+};
+
+type WorkerOption = { id: string; name: string; role: string };
+
+function newId() {
+  const cryptoObj = globalThis.crypto as Crypto & { randomUUID?: () => string };
+  return cryptoObj.randomUUID ? cryptoObj.randomUUID() : `${Date.now()}-${Math.random()}`;
+}
+
+function vatFromSum(sum: number) {
+  return Math.round((Number(sum) || 0) * 22 / 122 * 100) / 100;
+}
+
+function money(n: number) {
+  return Number(n || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function isFinishedStatus(status: string) {
+  const value = status.toLowerCase();
+  return value.includes('заверш') || value.includes('выполнен');
+}
+
+function toInputDate(raw: unknown) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function toApiDate(raw: string) {
+  const text = raw.trim();
+  if (!text) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return `${text}T00:00:00`;
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return text.length >= 19 ? text.slice(0, 19) : text;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function coordsOf(invoice: { address?: unknown; lat?: unknown; lon?: unknown }) {
+  const address = invoice.address;
+  if (address && typeof address === 'object') {
+    const row = address as { lat?: unknown; lon?: unknown };
+    return { lat: Number(row.lat) || 0, lon: Number(row.lon) || 0 };
+  }
+  return { lat: Number(invoice.lat) || 0, lon: Number(invoice.lon) || 0 };
+}
+
+function rowFromSaved(raw: unknown): WorkRow {
+  const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const amountRaw = Number(row.amount ?? row.qty ?? row.quantity);
+  const amount = amountRaw > 0 ? amountRaw : 1;
+  const price = Number(row.price ?? row.tarif) || 0;
+  const sum = Number(row.sum) || Math.round(amount * price * 100) / 100;
+  return {
+    id: String(row.id || '') || newId(),
+    equip_id: String(row.equip_id || ''),
+    work_id: String(row.work_id || ''),
+    work: String(row.work || row.name || ''),
+    equipment: String(row.equipment || row.counter || ''),
+    counter_id: String(row.counter_id || ''),
+    counter: String(row.counter || ''),
+    amount,
+    price,
+    sum,
+    sum_vat: Number(row.sum_vat) || vatFromSum(sum),
+  };
+}
+
+function emptyRow(equipment?: { id: string; name: string }): WorkRow {
+  return {
+    id: newId(),
+    equip_id: equipment?.id || '',
+    work_id: '',
+    work: '',
+    equipment: equipment?.name || '',
+    counter_id: '',
+    counter: '',
+    amount: 1,
+    price: 0,
+    sum: 0,
+    sum_vat: 0,
+  };
+}
 
 function paymentStatusText(status: number | null): string {
   if (status === 2) return 'Оплачено';
@@ -74,100 +151,11 @@ async function paymentQrSrc(rendered: string | null | undefined, payload: string
   return QRCode.toDataURL(payload, { margin: 1, width: 280 });
 }
 
-const STATUS_ASSIGNED = 'Назначен';
-const STATUS_IN_PROGRESS = 'В работе';
-const STATUS_POSTPONED = 'Отложено';
-const STATUS_DONE = 'Завершено';
-
-type StatusKind = 'assigned' | 'in_progress' | 'postponed' | 'done' | 'other';
-
-function getStatusKind(status: string): StatusKind {
-  const s = (status || '').toLowerCase();
-  if (s.includes('назнач')) return 'assigned';
-  if (s.includes('в работе') || s.includes('в_работе') || s === 'in progress' || s === 'in_progress') {
-    return 'in_progress';
-  }
-  if (s.includes('отлож')) return 'postponed';
-  if (s.includes('завершен') || s.includes('выполнен') || s.includes('completed') || s.includes('закрыт')) {
-    return 'done';
-  }
-  return 'other';
-}
-
-const Section: React.FC<{
-  title: string;
-  subtitle?: string;
-  icon: string;
-  accent?: SectionAccent;
-  aside?: React.ReactNode;
-  children?: React.ReactNode;
-  collapsible?: boolean;
-  open?: boolean;
-  onToggle?: () => void;
-}> = ({
-  title,
-  subtitle,
-  icon,
-  accent = 'default',
-  aside,
-  children,
-  collapsible = false,
-  open = true,
-  onToggle,
-}) => (
-  <section
-    className={[
-      'inv-section',
-      accent !== 'default' ? `inv-section--${accent}` : '',
-      collapsible ? 'inv-section--collapsible' : '',
-      collapsible && !open ? 'inv-section--collapsed' : '',
-    ]
-      .filter(Boolean)
-      .join(' ')}
-  >
-    <div
-      className={`inv-section__header${collapsible ? ' inv-section__header--toggle' : ''}`}
-      onClick={collapsible ? onToggle : undefined}
-      role={collapsible ? 'button' : undefined}
-      tabIndex={collapsible ? 0 : undefined}
-      onKeyDown={
-        collapsible
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onToggle?.();
-              }
-            }
-          : undefined
-      }
-    >
-      <div className="inv-section__header-main">
-        <IonIcon icon={icon} className="inv-section__icon" />
-        <div>
-          <div className="inv-section__title">{title}</div>
-          {subtitle && <div className="inv-section__subtitle">{subtitle}</div>}
-        </div>
-      </div>
-      <div className="inv-section__header-aside">
-        {aside}
-        {collapsible && (
-          <IonIcon
-            icon={chevronDownOutline}
-            className={`inv-section__chevron${open ? ' inv-section__chevron--open' : ''}`}
-          />
-        )}
-      </div>
-    </div>
-    {(!collapsible || open) && children != null && (
-      <div className="inv-section__body">{children}</div>
-    )}
-  </section>
-);
-
 export const InvoiceDetailsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const history = useHistory();
   const token = useAuthStore((s) => s.token);
+  const user = useAuthStore((s) => s.user);
   const { list, history: historyInvoices, loading, loadInvoices, loadHistory, setInvoiceStatus } = useInvoiceStore();
   const addLicToUser = useLicsStore((s) => s.addLicToUser);
   const fetchLicByCode = useLicsStore((s) => s.fetchByCode);
@@ -175,39 +163,43 @@ export const InvoiceDetailsPage: React.FC = () => {
   const licByCode = useLicsStore((s) => s.byCode);
   const licList = useLicsStore((s) => s.list);
 
-  const invoice = useMemo(
-    () => list.find((i) => i.id === id) ?? historyInvoices.find((i) => i.id === id),
+  const found = useMemo(
+    () => list.find((item) => item.id === id) ?? historyInvoices.find((item) => item.id === id),
     [list, historyInvoices, id]
   );
+  const held = useRef(found);
+  if (found) held.current = found;
+  const invoice = found ?? held.current;
+
+  const [applicant, setApplicant] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [description, setDescription] = useState('');
+  const [comment, setComment] = useState('');
+  const [status, setStatus] = useState<string>(BASE_STATUSES[0]);
+  const [planDate, setPlanDate] = useState('');
+  const [completeDate, setCompleteDate] = useState('');
+  const [workKindId, setWorkKindId] = useState('');
+  const [workKindName, setWorkKindName] = useState('');
+  const [executorId, setExecutorId] = useState('');
+  const [rows, setRows] = useState<WorkRow[]>([]);
+  const [coords, setCoords] = useState({ lat: 0, lon: 0 });
+  const [kinds, setKinds] = useState<WorkKind[]>([]);
+  const [prices, setPrices] = useState<PriceWork[]>([]);
+  const [workers, setWorkers] = useState<WorkerOption[]>([]);
+  const [equipments, setEquipments] = useState<{ id: string; name: string }[]>([]);
+  const [kindOpen, setKindOpen] = useState(false);
+  const [kindSearch, setKindSearch] = useState('');
+  const [executorOpen, setExecutorOpen] = useState(false);
+  const [executorSearch, setExecutorSearch] = useState('');
+  const [openPriceId, setOpenPriceId] = useState('');
+  const [priceSearch, setPriceSearch] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [addingLic, setAddingLic] = useState(false);
-  const [statusSaving, setStatusSaving] = useState(false);
-  const [commentStatus, setCommentStatus] = useState<string | null>(null);
-  const [statusComment, setStatusComment] = useState('');
-  const [clientOpen, setClientOpen] = useState(false);
-  const [addressOpen, setAddressOpen] = useState(false);
-  const [taskOpen, setTaskOpen] = useState(false);
-  const [debtOpen, setDebtOpen] = useState(false);
-  const [worksOpen, setWorksOpen] = useState<Record<number, boolean>>({});
-  const [licDetailsLoading, setLicDetailsLoading] = useState(false);
   const [licDetailsError, setLicDetailsError] = useState<string | null>(null);
-  const licFetchAttemptedRef = useRef<string | null>(null);
-
-  const licCode = String(invoice?.lic || '').trim();
-  const hasLic = Boolean(licCode) && licCode.toLowerCase() !== 'нет';
-  const licDetails = hasLic
-    ? licByCode[licCode] ?? licList.find((l) => getLicCode(l) === licCode) ?? null
-    : null;
-
-  const works = useMemo(() => {
-    if (!invoice) return [] as unknown[];
-    const fromInvoice = pickWorks(invoice);
-    if (fromInvoice.length) return fromInvoice;
-    return pickWorks(licDetails);
-  }, [invoice, licDetails]);
-
-  const payAmount = useMemo(() => invoicePayAmount(invoice ? pickWorks(invoice) : []), [invoice]);
   const [payOpen, setPayOpen] = useState(false);
   const [payLoading, setPayLoading] = useState(false);
   const [payQr, setPayQr] = useState('');
@@ -215,129 +207,231 @@ export const InvoiceDetailsPage: React.FC = () => {
   const [payStatus, setPayStatus] = useState('');
   const [payStatusError, setPayStatusError] = useState('');
   const [statusChecking, setStatusChecking] = useState(false);
+  const seeded = useRef<string | null>(null);
+  const licFetchAttemptedRef = useRef<string | null>(null);
+
+  const licCode = String(invoice?.lic || '').trim();
+  const hasLic = Boolean(licCode) && licCode.toLowerCase() !== 'нет';
+  const licId = String(invoice?.lic_id || invoice?.licId || '').trim();
+  const licDetails = hasLic
+    ? licByCode[licCode] ?? licList.find((item) => getLicCode(item) === licCode) ?? null
+    : null;
+  const licView = getLicDisplay(licDetails, licCode);
 
   useEffect(() => {
-    if (!invoice && token) {
+    if (!found && token) {
       loadInvoices(token);
       loadHistory(token);
     }
-  }, [invoice, token, loadInvoices, loadHistory]);
+  }, [found, token, loadInvoices, loadHistory]);
+
+  useEffect(() => {
+    if (!invoice || seeded.current === invoice.id) return;
+    seeded.current = invoice.id;
+    const point = coordsOf(invoice);
+    setApplicant(String(invoice.applicant || invoice.client_name || ''));
+    setPhone(String(invoice.phone || ''));
+    setAddress(String(invoice.addressText || ''));
+    setDescription(String(invoice.service || ''));
+    setComment(String(invoice.comment || ''));
+    setStatus(String(invoice.status || BASE_STATUSES[0]));
+    setPlanDate(toInputDate(invoice.plan_date));
+    setCompleteDate(toInputDate(invoice.complete_date));
+    setWorkKindId(String(invoice.work_type_id || invoice.serv_id || ''));
+    setWorkKindName(String(invoice.work_type || ''));
+    const storedExecutor = String(invoice.executor || '').replace(/[{}]/g, '');
+    setExecutorId(GUID_RE.test(storedExecutor) ? storedExecutor : user?.id || '');
+    setCoords(point);
+    const saved = Array.isArray(invoice.works) ? invoice.works.map(rowFromSaved) : [];
+    setRows(saved);
+  }, [invoice, user?.id]);
+
+  useEffect(() => {
+    if (!token) return;
+    getWorkTypes(token).then(setKinds).catch(() => setKinds([]));
+    getWorks(token).then(setPrices).catch(() => setPrices([]));
+    invoicesApi.listWorkers(token).then(setWorkers).catch(() => setWorkers([]));
+  }, [token]);
+
+  useEffect(() => {
+    if (workKindId || !workKindName || kinds.length === 0) return;
+    const match = kinds.find((kind) => kind.name.trim().toLowerCase() === workKindName.trim().toLowerCase());
+    if (match) setWorkKindId(match.id);
+  }, [kinds, workKindId, workKindName]);
 
   useEffect(() => {
     if (!token || !hasLic) return;
     if (licDetails) return;
     if (licFetchAttemptedRef.current === licCode) return;
     licFetchAttemptedRef.current = licCode;
-
-    setLicDetailsLoading(true);
     setLicDetailsError(null);
     fetchLicByCode(token, licCode).then((lic) => {
       if (!lic) setLicDetailsError('Не удалось загрузить данные лицевого счёта');
-    })
-      .finally(() => setLicDetailsLoading(false));
+    });
   }, [token, hasLic, licCode, licDetails, fetchLicByCode]);
 
-  if (loading && !invoice) {
-    return (
-      <IonPage className="inv-details">
-        <IonHeader className="ion-no-border">
-          <IonToolbar className="inv-details__toolbar">
-            <IonTitle>Загрузка...</IonTitle>
-          </IonToolbar>
-        </IonHeader>
-        <IonContent className="ion-padding ion-text-center">
-          <IonSpinner />
-        </IonContent>
-      </IonPage>
-    );
-  }
+  useEffect(() => {
+    if (!token || !hasLic) {
+      setEquipments([]);
+      return;
+    }
+    let cancelled = false;
+    licsApi.getLic(token, licCode).then((res) => {
+      if (cancelled) return;
+      const lic = unwrapLic(res);
+      const list = pickArray(lic, ['equipments', 'equips', 'equipment', 'devices', 'vdgo']);
+      setEquipments(licEquipmentItems(list).map((item) => ({ id: item.id, name: item.name })));
+    }).catch(() => {
+      if (!cancelled) setEquipments([]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, hasLic, licCode]);
 
-  if (!invoice) {
-    return (
-      <IonPage className="inv-details">
-        <IonHeader className="ion-no-border">
-          <IonToolbar className="inv-details__toolbar">
-            <IonButtons slot="start">
-              <IonBackButton defaultHref="/app/invoices" />
-            </IonButtons>
-            <IonTitle>Заявка</IonTitle>
-          </IonToolbar>
-        </IonHeader>
-        <IonContent>
-          <div className="inv-details__empty">
-            <IonIcon icon={alertCircleOutline} className="inv-details__empty-icon" />
-            <p>Заявка не найдена</p>
-          </div>
-        </IonContent>
-      </IonPage>
-    );
-  }
+  const statusOptions = useMemo(() => {
+    if (status && !BASE_STATUSES.includes(status as (typeof BASE_STATUSES)[number])) {
+      return [status, ...BASE_STATUSES];
+    }
+    return [...BASE_STATUSES];
+  }, [status]);
 
-  const clientName = invoice.client_name || invoice.applicant || 'Не указан';
-  const licView = getLicDisplay(licDetails, licCode);
-  const licLabel = hasLic ? licCode : 'Нет';
-  const address = invoice.addressText || 'Адрес не указан';
-  const objectType = inferObjectType(invoice.addressText);
-  const service = invoiceTaskLabel(invoice.work_type, invoice.service) || 'Нет описания';
-  const status = invoice.status || STATUS_ASSIGNED;
-  const statusKind = getStatusKind(status);
-  const isDone = statusKind === 'done';
-  const dateLabel = invoice.date
-    ? new Date(invoice.date).toLocaleDateString('ru-RU')
-    : '';
+  const worksTotal = rows.filter((row) => row.work_id).reduce((sum, row) => sum + (Number(row.sum) || 0), 0);
+  const payAmount = useMemo(() => invoicePayAmount(rows.filter((row) => row.work_id)), [rows]);
+  const executorName = workers.find((worker) => worker.id === executorId)?.name
+    || (executorId && executorId === user?.id ? user.name : '')
+    || 'Не назначать';
+  const kindLabel = kinds.find((kind) => kind.id === workKindId)?.name || workKindName || 'Выберите вид работ';
 
-  const savedComment = String(invoice.complete_text ?? '').trim();
-  const showSavedComment =
-    (statusKind === 'done' || statusKind === 'postponed') &&
-    Boolean(savedComment) &&
-    savedComment.toLowerCase() !== status.trim().toLowerCase();
-  const savedCommentDate = invoice.complete_date
-    ? new Date(String(invoice.complete_date)).toLocaleDateString('ru-RU')
-    : '';
+  const patchRow = (rowId: string, patch: Partial<WorkRow>) => {
+    setRows((current) => current.map((row) => {
+      if (row.id !== rowId) return row;
+      const next = { ...row, ...patch };
+      const amount = Number(next.amount) > 0 ? Number(next.amount) : 1;
+      const price = Number(next.price) || 0;
+      const sum = Math.round(amount * price * 100) / 100;
+      return { ...next, amount, price, sum, sum_vat: vatFromSum(sum) };
+    }));
+  };
 
-  const handleSetStatus = async (nextStatus: string, comment?: string) => {
-    if (!token || !id || statusSaving) return;
-    setStatusSaving(true);
+  const toast = (message: string) => {
+    setToastMessage(message);
+    setShowToast(true);
+  };
+
+  const handleSave = async () => {
+    if (!token || !invoice || saving) return;
+    const nextErrors: Record<string, string> = {};
+    if (!GUID_RE.test(licId)) nextErrors.lic = 'В заявке не указан лицевой счёт';
+    if (!address.trim()) nextErrors.address = 'Укажите адрес объекта';
+    if (!applicant.trim()) nextErrors.applicant = 'Укажите заявителя';
+    const worksPayload = rows.filter((row) => row.work_id).map((row) => ({
+      id: row.id,
+      equip_id: row.equip_id,
+      work_id: row.work_id,
+      work: row.work,
+      equipment: row.equipment,
+      counter_id: row.counter_id,
+      counter: row.counter,
+      amount: row.amount,
+      price: row.price,
+      sum: row.sum,
+      sum_vat: row.sum_vat,
+    }));
+    if (worksPayload.length === 0) nextErrors.works = 'Выберите хотя бы одну работу по прейскуранту';
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return;
+
+    const matchedKind = kinds.find((kind) => kind.id === workKindId)
+      || kinds.find((kind) => kind.name.trim().toLowerCase() === workKindName.trim().toLowerCase());
+    const point = address.trim() ? coords : { lat: 0, lon: 0 };
+    const payload: Record<string, unknown> = {
+      id: invoice.id,
+      lic_id: licId,
+      number: String(invoice.number || ''),
+      date: toApiDate(String(invoice.date || '')) || toApiDate(new Date().toISOString()),
+      lic: licCode,
+      applicant: applicant.trim(),
+      phone: phone.trim(),
+      address: address.trim(),
+      lat: point.lat,
+      lon: point.lon,
+      description: description.trim(),
+      service: description.trim(),
+      comment: comment.trim(),
+      status,
+      works: worksPayload,
+    };
+    const plan = toApiDate(planDate);
+    const complete = toApiDate(completeDate);
+    if (plan) payload.plan_date = plan;
+    if (complete) payload.complete_date = complete;
+    if (matchedKind) {
+      payload.work_type_id = matchedKind.id;
+      payload.serv_id = matchedKind.id;
+      payload.work_type = matchedKind.name;
+    } else if (workKindName.trim()) {
+      payload.work_type = workKindName.trim();
+    }
+    if (executorId && GUID_RE.test(executorId)) payload.executor = executorId;
+
+    setSaving(true);
     try {
-      const result = await setInvoiceStatus(token, id, nextStatus, comment);
-      if (!result.success) {
-        setToastMessage(result.message || 'Не удалось изменить статус');
-        setShowToast(true);
+      const res = await invoicesApi.saveInvoice(token, payload);
+      if (!res.success) {
+        toast(res.message || res.description || 'Не удалось сохранить заявку');
         return;
       }
-      setCommentStatus(null);
-      setToastMessage(`Статус: ${nextStatus}`);
-      setShowToast(true);
+      if (isFinishedStatus(status) && (!executorId || executorId === user?.id)) {
+        const done = await setInvoiceStatus(token, invoice.id, status, comment.trim() || status);
+        if (!done.success) {
+          toast(done.message || 'Заявка сохранена, дату завершения записать не удалось');
+          return;
+        }
+      }
+      await Promise.all([loadInvoices(token), loadHistory(token)]);
+      toast(res.message || 'Данные успешно сохранены');
     } finally {
-      setStatusSaving(false);
+      setSaving(false);
     }
   };
 
-  const openStatusComment = (nextStatus: string) => {
-    setStatusComment('');
-    setCommentStatus(nextStatus);
+  const handleCall = () => {
+    if (phone.trim()) window.location.href = `tel:${phone.trim()}`;
+    else toast('Номер телефона не указан в заявке');
   };
 
-  const isDoneComment = commentStatus === STATUS_DONE;
-
-  const handleCall = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (invoice.phone) window.location.href = `tel:${invoice.phone}`;
-    else {
-      setToastMessage('Номер телефона не указан в заявке');
-      setShowToast(true);
-    }
-  };
-
-  const handleMap = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const query = encodeURIComponent(invoice.addressText || '');
+  const handleMap = () => {
+    const query = encodeURIComponent(address.trim());
     window.open(`yandexmaps://maps.yandex.ru/?text=${query}`, '_system');
   };
 
-  const handleEditAddress = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    history.push(`/app/invoices/${id}/address`);
+  const handleOpenLic = async () => {
+    if (!token || !hasLic || addingLic) return;
+    setAddingLic(true);
+    try {
+      if (!useLicsStore.getState().list.length) await fetchLics(token);
+      const alreadyAdded = useLicsStore.getState().list.some((item) => getLicCode(item) === licCode);
+      if (!alreadyAdded) {
+        const result = await addLicToUser(token, {
+          code: licCode,
+          account: licCode,
+          lic: licCode,
+          fio: applicant,
+          name: applicant,
+          address,
+          address_go: address,
+        });
+        if (!result.success) {
+          toast(result.message || 'Не удалось добавить лицевой счёт');
+          return;
+        }
+      }
+      await fetchLicByCode(token, licCode);
+      history.push(`/app/lics/${encodeURIComponent(licCode)}`);
+    } finally {
+      setAddingLic(false);
+    }
   };
 
   const handlePay = async () => {
@@ -379,45 +473,49 @@ export const InvoiceDetailsPage: React.FC = () => {
     setStatusChecking(false);
   };
 
-  const handleOpenLic = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!token || !hasLic || addingLic) return;
+  if (loading && !found && !invoice) {
+    return (
+      <IonPage className="inv-details">
+        <IonHeader className="ion-no-border">
+          <IonToolbar className="inv-details__toolbar">
+            <IonTitle>Загрузка...</IonTitle>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding ion-text-center">
+          <IonSpinner />
+        </IonContent>
+      </IonPage>
+    );
+  }
 
-    setAddingLic(true);
-    try {
-      // Список «моих» ЛС мог ещё не быть загружен
-      if (!useLicsStore.getState().list.length) {
-        await fetchLics(token);
-      }
+  if (!invoice) {
+    return (
+      <IonPage className="inv-details">
+        <IonHeader className="ion-no-border">
+          <IonToolbar className="inv-details__toolbar">
+            <IonButtons slot="start">
+              <IonBackButton defaultHref="/app/invoices" />
+            </IonButtons>
+            <IonTitle>Заявка</IonTitle>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent>
+          <div className="inv-details__empty">
+            <IonIcon icon={alertCircleOutline} className="inv-details__empty-icon" />
+            <p>Заявка не найдена</p>
+          </div>
+        </IonContent>
+      </IonPage>
+    );
+  }
 
-      const alreadyAdded = useLicsStore
-        .getState()
-        .list.some((l) => getLicCode(l) === licCode);
-
-      if (!alreadyAdded) {
-        const payload = {
-          code: licCode,
-          account: licCode,
-          lic: licCode,
-          fio: clientName,
-          name: clientName,
-          address: invoice.addressText,
-          address_go: invoice.addressText,
-        };
-        const result = await addLicToUser(token, payload);
-        if (!result.success) {
-          setToastMessage(result.message || 'Не удалось добавить лицевой счёт');
-          setShowToast(true);
-          return;
-        }
-      }
-
-      await fetchLicByCode(token, licCode);
-      history.push(`/app/lics/${encodeURIComponent(licCode)}`);
-    } finally {
-      setAddingLic(false);
-    }
-  };
+  const filteredKinds = kinds.filter((kind) => kind.name.toLowerCase().includes(kindSearch.trim().toLowerCase()));
+  const filteredWorkers = workers.filter((worker) => {
+    const query = executorSearch.trim().toLowerCase();
+    if (!query) return true;
+    return `${worker.name} ${worker.role}`.toLowerCase().includes(query);
+  });
+  const filteredPrices = prices.filter((item) => item.name.toLowerCase().includes(priceSearch.trim().toLowerCase()));
 
   return (
     <IonPage className="inv-details">
@@ -428,283 +526,301 @@ export const InvoiceDetailsPage: React.FC = () => {
           </IonButtons>
           <IonTitle className="inv-details__title">Заявка № {invoice.number}</IonTitle>
           <IonButtons slot="end">
-            <span className={`inv-chip ${isDone ? 'inv-chip--success' : 'inv-chip--warning'}`}>
+            <span className={`inv-chip ${isFinishedStatus(status) ? 'inv-chip--success' : 'inv-chip--warning'}`}>
               {status}
             </span>
           </IonButtons>
         </IonToolbar>
       </IonHeader>
 
-      <IonContent fullscreen scrollY>
-        <div className="inv-details__body">
-          {/* Абонент */}
-          <Section
-            title="Абонент"
-            subtitle={clientOpen ? clientName : 'Нажмите, чтобы раскрыть'}
-            icon={personOutline}
-            collapsible
-            open={clientOpen}
-            onToggle={() => setClientOpen((v) => !v)}
-          >
-            <div className="inv-row">
-              <div className="inv-row__main">
-                <div className="inv-row__title">ФИО</div>
-                <div className="inv-row__meta">{clientName}</div>
-              </div>
-            </div>
-
-            {objectType && (
-              <div className="inv-row">
-                <div className="inv-row__main">
-                  <div className="inv-row__title">Тип объекта</div>
-                  <div className="inv-row__meta">{objectType}</div>
-                </div>
-              </div>
-            )}
-
-            <div
-              className={`inv-row${hasLic ? ' inv-row--clickable' : ''}`}
-              onClick={hasLic ? handleOpenLic : undefined}
-              role={hasLic ? 'button' : undefined}
-              tabIndex={hasLic ? 0 : undefined}
-              onKeyDown={
-                hasLic
-                  ? (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleOpenLic(e as unknown as React.MouseEvent);
-                      }
-                    }
-                  : undefined
-              }
-            >
-              <div className="inv-row__main">
-                <div className="inv-row__title">Лицевой счет</div>
-                <div className={`inv-row__meta${hasLic ? ' inv-lic-link' : ''}`}>
-                  {addingLic ? 'Добавление…' : licLabel}
-                </div>
-              </div>
-              <div className="inv-row__aside">
-                {addingLic ? (
-                  <IonSpinner name="crescent" />
-                ) : hasLic ? (
-                  <IonIcon icon={arrowForwardOutline} className="inv-row__inline-icon" />
-                ) : null}
-              </div>
-            </div>
-
-            {invoice.phone && (
-              <div className="inv-row">
-                <div className="inv-row__main">
-                  <div className="inv-row__title">Телефон</div>
-                  <div className="inv-row__meta">{invoice.phone}</div>
-                </div>
-              </div>
-            )}
-
-            <div className="inv-section__actions">
-              <IonButton expand="block" fill="outline" onClick={handleCall}>
-                <IonIcon icon={callOutline} slot="start" />
-                Позвонить
-              </IonButton>
-            </div>
-          </Section>
-
-          {hasLic && (
-            <>
-              <Section
-                title="Задолженность"
-                subtitle={debtOpen ? 'Статьи задолженности' : 'Нажмите, чтобы раскрыть'}
-                icon={walletOutline}
-                accent="debt"
-                collapsible
-                open={debtOpen}
-                onToggle={() => setDebtOpen((v) => !v)}
-                aside={
-                  licDetailsLoading && !licView ? (
-                    <IonSpinner name="crescent" />
-                  ) : licView ? (
-                    <span className={licView.debtChip}>{formatSum(licView.debtTotal)}</span>
-                  ) : undefined
-                }
-              >
-                {licDetailsError && !licView ? (
-                  <div className="inv-lic-status inv-lic-status--error">{licDetailsError}</div>
-                ) : (
-                  <LicDebtRows debts={licView?.debts ?? []} />
-                )}
-              </Section>
-            </>
-          )}
-
-          {works.map((work, index) => {
-            const title = getWorkTitle(work, index);
-            const open = !!worksOpen[index];
-            const workId =
-              work && typeof work === 'object' && 'id' in work
-                ? String((work as { id?: unknown }).id ?? index)
-                : String(index);
-            return (
-              <Section
-                key={`work-${workId}-${index}`}
-                title={title}
-                subtitle={open ? getWorkSubtitle(work) || 'Детали' : 'Нажмите, чтобы раскрыть'}
-                icon={listOutline}
-                accent="work"
-                collapsible
-                open={open}
-                onToggle={() => setWorksOpen((prev) => ({ ...prev, [index]: !prev[index] }))}
-                aside={<span className="inv-chip inv-chip--muted">{index + 1}</span>}
-              >
-                <WorkDetailRows work={work} />
-              </Section>
-            );
-          })}
-
-          {/* Адрес */}
-          <Section
-            title="Адрес объекта"
-            subtitle={addressOpen ? address : 'Нажмите, чтобы раскрыть'}
-            icon={locationOutline}
-            accent="address"
-            collapsible
-            open={addressOpen}
-            onToggle={() => setAddressOpen((v) => !v)}
-          >
-            <div className="inv-row">
-              <div className="inv-row__main">
-                <div className="inv-row__title">
-                  <IonIcon icon={locationOutline} className="inv-row__inline-icon" />
-                  Адрес
-                </div>
-                <div className="inv-row__meta">{address}</div>
-              </div>
-              <div className="inv-row__aside">
-                <IonButton fill="clear" size="small" onClick={handleEditAddress}>
-                  <IonIcon slot="icon-only" icon={createOutline} />
-                </IonButton>
-              </div>
-            </div>
-
-            <div className="inv-section__actions">
-              <IonButton expand="block" fill="outline" color="secondary" onClick={handleMap}>
-                <IonIcon icon={mapOutline} slot="start" />
-                Показать на карте
-              </IonButton>
-            </div>
-          </Section>
-
-          {/* Задача */}
-          <Section
-            title="Описание задачи"
-            subtitle={taskOpen ? (dateLabel || 'Задача') : 'Нажмите, чтобы раскрыть'}
-            icon={documentTextOutline}
-            accent="task"
-            collapsible
-            open={taskOpen}
-            onToggle={() => setTaskOpen((v) => !v)}
-            aside={
-              dateLabel ? (
-                <span className="inv-chip inv-chip--muted">{dateLabel}</span>
-              ) : undefined
-            }
-          >
-            <div className="inv-row">
-              <div className="inv-row__main">
-                <div className="inv-row__title">Услуга / задача</div>
-                <div className="inv-row__meta">{service}</div>
-              </div>
-            </div>
-
-            {dateLabel && (
-              <div className="inv-row">
-                <div className="inv-row__main">
-                  <div className="inv-row__title">
-                    <IonIcon icon={timeOutline} className="inv-row__inline-icon" />
-                    Дата
+      <IonContent className={styles.pageContent} fullscreen scrollY>
+        <div className={styles.page}>
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>01</span>
+                  <div>
+                    <h2>Абонент</h2>
+                    <p>Лицевой счёт связан с этой заявкой. Контактные данные можно уточнить.</p>
                   </div>
-                  <div className="inv-row__meta">{dateLabel}</div>
                 </div>
-              </div>
-            )}
-          </Section>
-
-          {showSavedComment && (
-            <Section
-              title="Комментарий к статусу"
-              icon={chatbubbleOutline}
-              aside={
-                savedCommentDate ? (
-                  <span className="inv-chip inv-chip--muted">{savedCommentDate}</span>
-                ) : undefined
-              }
-            >
-              <div className="inv-row">
-                <div className="inv-row__main">
-                  <div className="inv-row__meta">{savedComment}</div>
+                <label className={styles.field}>
+                  <span>Лицевой счёт</span>
+                  <input readOnly value={hasLic ? licCode : 'Не указан'} />
+                </label>
+                {errors.lic && <p className={styles.error}>{errors.lic}</p>}
+                <div className={styles.pair}>
+                  <label className={styles.field}>
+                    <span>Заявитель <b>*</b></span>
+                    <input value={applicant} placeholder="ФИО заявителя" onChange={(e) => setApplicant(e.target.value)} />
+                    {errors.applicant && <p className={styles.error}>{errors.applicant}</p>}
+                  </label>
+                  <label className={styles.field}>
+                    <span>Телефон <em>необязательно</em></span>
+                    <input type="tel" inputMode="tel" value={phone} placeholder="Номер для связи" onChange={(e) => setPhone(e.target.value)} />
+                  </label>
                 </div>
-              </div>
-            </Section>
-          )}
+                <div className="inv-stack">
+                  <button type="button" className={`${styles.ghost} inv-wide`} onClick={handleCall}>Позвонить</button>
+                  {hasLic && (
+                    <button type="button" className={`${styles.ghost} inv-wide`} onClick={() => void handleOpenLic()} disabled={addingLic}>
+                      {addingLic ? 'Открываю счёт…' : 'Открыть лицевой счёт'}
+                    </button>
+                  )}
+                </div>
+              </section>
 
-          <Section title="Оплата" icon={walletOutline}>
-            <div className="inv-row">
-              <div className="inv-row__main">
-                <div className="inv-row__title">Сумма по работам</div>
-                <div className="inv-row__meta inv-pay__sum">{formatSum(payAmount)}</div>
-              </div>
-            </div>
-            {payAmount <= 0 && (
-              <div className="inv-lic-status">В табличной части нет тарифа для оплаты</div>
-            )}
-            <div className="inv-section__actions">
-              <IonButton expand="block" disabled={payAmount <= 0 || payLoading} onClick={handlePay}>
-                {payLoading ? <IonSpinner name="crescent" slot="start" /> : null}
-                Оплатить
-              </IonButton>
-            </div>
-          </Section>
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>02</span>
+                  <div>
+                    <h2>Адрес объекта</h2>
+                    <p>Проверьте адрес, по которому выполняется заявка.</p>
+                  </div>
+                </div>
+                <label className={styles.field}>
+                  <span>Адрес <b>*</b></span>
+                  <textarea rows={2} value={address} placeholder="Улица, дом, населённый пункт" onChange={(e) => setAddress(e.target.value)} />
+                  {errors.address && <p className={styles.error}>{errors.address}</p>}
+                </label>
+                <button type="button" className={`${styles.ghost} inv-wide`} onClick={handleMap}>Показать на карте</button>
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>03</span>
+                  <div>
+                    <h2>Данные заявки</h2>
+                    <p>Задача и информация для выполнения работ.</p>
+                  </div>
+                </div>
+                <div className={styles.field}>
+                  <span>Вид работ <em>необязательно</em></span>
+                  <button type="button" className={styles.picker} onClick={() => { setKindOpen((open) => !open); setExecutorOpen(false); }}>
+                    {kindLabel} <IonIcon icon={chevronDownOutline} />
+                  </button>
+                  {kindOpen && (
+                    <div className={styles.menu}>
+                      <input className={styles.menuSearch} type="search" placeholder="Найти вид работ" value={kindSearch} onChange={(e) => setKindSearch(e.target.value)} />
+                      <button type="button" onClick={() => { setWorkKindId(''); setWorkKindName(''); setKindOpen(false); }}>Не выбран</button>
+                      {filteredKinds.map((kind) => (
+                        <button type="button" key={kind.id} className={kind.id === workKindId ? styles.menuSelected : ''} onClick={() => { setWorkKindId(kind.id); setWorkKindName(kind.name); setKindOpen(false); }}>
+                          {kind.name}
+                        </button>
+                      ))}
+                      {filteredKinds.length === 0 && <p>Ничего не найдено</p>}
+                    </div>
+                  )}
+                </div>
+                <label className={styles.field}>
+                  <span>Описание работ <em>необязательно</em></span>
+                  <textarea rows={3} value={description} placeholder="Что нужно сделать на объекте" onChange={(e) => setDescription(e.target.value)} />
+                </label>
+                <label className={styles.field}>
+                  <span>Комментарий <em>необязательно</em></span>
+                  <textarea rows={2} value={comment} placeholder="Дополнительная информация" onChange={(e) => setComment(e.target.value)} />
+                </label>
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>04</span>
+                  <div>
+                    <h2>Исполнение и сроки</h2>
+                    <p>Состояние заявки и ответственный сотрудник.</p>
+                  </div>
+                </div>
+                <div className={styles.field}>
+                  <span>Статус</span>
+                  <div className="inv-pills">
+                    {statusOptions.map((item) => (
+                      <button key={item} type="button" className={`inv-pill${item === status ? ' inv-pill--on' : ''}`} onClick={() => setStatus(item)}>
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className={styles.field}>
+                  <span>Исполнитель <em>необязательно</em></span>
+                  <button type="button" className={styles.picker} onClick={() => { setExecutorOpen((open) => !open); setKindOpen(false); }}>
+                    {executorName} <IonIcon icon={chevronDownOutline} />
+                  </button>
+                  {executorOpen && (
+                    <div className={styles.menu}>
+                      <input className={styles.menuSearch} type="search" placeholder="Найти сотрудника" value={executorSearch} onChange={(e) => setExecutorSearch(e.target.value)} />
+                      <button type="button" onClick={() => { setExecutorId(''); setExecutorOpen(false); }}>Не назначать</button>
+                      {filteredWorkers.map((worker) => (
+                        <button type="button" key={worker.id} className={worker.id === executorId ? styles.menuSelected : ''} onClick={() => { setExecutorId(worker.id); setExecutorOpen(false); }}>
+                          {worker.name || 'Без имени'}{worker.role ? <small>{worker.role}</small> : null}
+                        </button>
+                      ))}
+                      {filteredWorkers.length === 0 && <p>Сотрудники не найдены</p>}
+                    </div>
+                  )}
+                </div>
+                <div className={styles.pair}>
+                  <label className={styles.field}>
+                    <span>Планируемая дата <em>необязательно</em></span>
+                    <input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
+                  </label>
+                  <label className={styles.field}>
+                    <span>Дата выполнения <em>необязательно</em></span>
+                    <input type="date" value={completeDate} onChange={(e) => setCompleteDate(e.target.value)} />
+                  </label>
+                </div>
+              </section>
+
+              {hasLic && (
+                <section className={styles.section}>
+                  <div className={styles.sectionHead}>
+                    <span className={styles.step}>05</span>
+                    <div>
+                      <h2>Задолженность</h2>
+                      <p>{licView ? formatSum(licView.debtTotal) : 'Данные лицевого счёта'}</p>
+                    </div>
+                  </div>
+                  {licDetailsError && !licView ? (
+                    <p className={styles.error}>{licDetailsError}</p>
+                  ) : (
+                    <LicDebtRows debts={licView?.debts ?? []} />
+                  )}
+                </section>
+              )}
+
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>{hasLic ? '06' : '05'}</span>
+                  <div>
+                    <h2>Оплата</h2>
+                    <p>Сумма по выбранным работам</p>
+                  </div>
+                </div>
+                <div className={styles.total}>
+                  <span>К оплате</span>
+                  <strong>{formatSum(payAmount)}</strong>
+                </div>
+                {payAmount <= 0 && <p className={styles.empty}>В табличной части нет тарифа для оплаты</p>}
+                <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || payLoading} onClick={() => void handlePay()}>
+                  {payLoading ? 'Создаю оплату…' : 'Оплатить'}
+                </button>
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <span className={styles.step}>{hasLic ? '07' : '06'}</span>
+                  <div>
+                    <h2>Оборудование и работы</h2>
+                    <p>Оборудование с лицевого счёта. Для сохранения нужна хотя бы одна работа по прейскуранту.</p>
+                  </div>
+                </div>
+                {equipments.length > 0 ? (
+                  <div className={styles.chips}>
+                    {equipments.map((item) => (
+                      <span className={styles.equipItem} key={item.id}>{item.name}</span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className={styles.empty}>{hasLic ? 'Оборудование не найдено' : 'Лицевой счёт не указан'}</p>
+                )}
+                {errors.works && <p className={styles.error}>{errors.works}</p>}
+                {rows.length === 0 && <p className={styles.empty}>Работы пока не добавлены</p>}
+                {rows.map((row, index) => {
+                  const options = equipments.some((item) => item.id === row.equip_id) || !row.equip_id
+                    ? equipments
+                    : [{ id: row.equip_id, name: row.equipment || 'Оборудование' }, ...equipments];
+                  const priceOpen = openPriceId === row.id;
+                  return (
+                    <article className={styles.card} key={row.id}>
+                      <div className={styles.cardHead}>
+                        <h3 className={styles.cardTitle}>Работа {index + 1}</h3>
+                        <button type="button" className={styles.trash} onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>
+                          Удалить
+                        </button>
+                      </div>
+                      <div className={styles.field}>
+                        <span>Прейскурант <b>*</b></span>
+                        <button type="button" className={styles.picker} onClick={() => { setOpenPriceId(priceOpen ? '' : row.id); setPriceSearch(''); }}>
+                          {row.work || 'Выберите работу'} <IonIcon icon={chevronDownOutline} />
+                        </button>
+                        {priceOpen && (
+                          <div className={styles.menu}>
+                            <input className={styles.menuSearch} type="search" placeholder="Найти работу" value={priceSearch} onChange={(e) => setPriceSearch(e.target.value)} />
+                            {filteredPrices.length === 0 && <p>{prices.length ? 'Ничего не найдено' : 'Прейскурант пуст'}</p>}
+                            {filteredPrices.map((item) => (
+                              <button
+                                type="button"
+                                key={item.id}
+                                className={item.id === row.work_id ? styles.menuSelected : ''}
+                                onClick={() => {
+                                  patchRow(row.id, { work_id: item.id, work: item.name, price: item.price });
+                                  setOpenPriceId('');
+                                  setErrors((prev) => ({ ...prev, works: '' }));
+                                }}
+                              >
+                                {item.name}<small>{money(item.price)}</small>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <label className={styles.field}>
+                        <span>Оборудование</span>
+                        <select
+                          value={row.equip_id}
+                          onChange={(e) => {
+                            const selected = options.find((item) => item.id === e.target.value);
+                            patchRow(row.id, { equip_id: selected?.id || '', equipment: selected?.name || '' });
+                          }}
+                        >
+                          <option value="">Без оборудования</option>
+                          {options.map((item) => (
+                            <option key={item.id} value={item.id}>{item.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className={styles.pair}>
+                        <label className={styles.field}>
+                          <span>Количество</span>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            inputMode="numeric"
+                            value={row.amount}
+                            onChange={(e) => patchRow(row.id, { amount: Math.max(1, Number(e.target.value) || 1) })}
+                          />
+                        </label>
+                        <div className={styles.field}>
+                          <span>Цена · Сумма</span>
+                          <strong>{row.work_id ? `${money(row.price)} · ${money(row.sum)}` : '—'}</strong>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+                <button
+                  type="button"
+                  className={`${styles.ghost} inv-wide`}
+                  onClick={() => setRows((current) => [...current, emptyRow(equipments.length === 1 ? equipments[0] : undefined)])}
+                >
+                  Добавить работу
+                </button>
+                <div className={styles.total}>
+                  <span>Итого по выбранным работам</span>
+                  <strong>{money(worksTotal)}</strong>
+                </div>
+              </section>
+
+          <div className={styles.footer}>
+            <button type="button" className={styles.ghost} onClick={() => history.push(`/app/invoices/${id}/acts`)}>
+              К актам
+            </button>
+            <button type="button" className={styles.save} disabled={saving} onClick={() => void handleSave()}>
+              {saving ? 'Сохраняю…' : 'Сохранить'}
+            </button>
+          </div>
         </div>
 
-        <IonToast
-          isOpen={showToast}
-          message={toastMessage}
-          duration={2500}
-          onDidDismiss={() => setShowToast(false)}
-        />
-
-        <IonModal isOpen={commentStatus !== null} onDidDismiss={() => setCommentStatus(null)}>
-          <IonHeader>
-            <IonToolbar>
-              <IonTitle>{isDoneComment ? 'Завершение заявки' : 'Отложить заявку'}</IonTitle>
-              <IonButtons slot="end">
-                <IonButton onClick={() => setCommentStatus(null)}>Отмена</IonButton>
-              </IonButtons>
-            </IonToolbar>
-          </IonHeader>
-          <IonContent className="ion-padding">
-            <p style={{ marginTop: 0, color: '#718096', fontSize: '14px' }}>
-              Комментарий к статусу «{commentStatus}». Можно оставить пустым.
-            </p>
-            <IonTextarea
-              autoGrow
-              rows={4}
-              value={statusComment}
-              placeholder="Комментарий (необязательно)"
-              onIonInput={(e) => setStatusComment(String(e.detail.value || ''))}
-            />
-            <IonButton
-              expand="block"
-              color={isDoneComment ? 'success' : 'warning'}
-              style={{ marginTop: '16px', '--border-radius': '14px', height: '52px', fontWeight: 'bold' }}
-              disabled={statusSaving}
-              onClick={() => commentStatus && handleSetStatus(commentStatus, statusComment)}
-            >
-              {statusSaving ? <IonSpinner name="crescent" slot="start" /> : null}
-              {isDoneComment ? 'Завершить' : 'Отложить'}
-            </IonButton>
-          </IonContent>
-        </IonModal>
+        <IonToast isOpen={showToast} message={toastMessage} duration={2500} onDidDismiss={() => setShowToast(false)} />
 
         <IonModal isOpen={payOpen} onDidDismiss={() => setPayOpen(false)}>
           <IonHeader>
@@ -726,110 +842,13 @@ export const InvoiceDetailsPage: React.FC = () => {
             {payError && <p className="inv-pay__note">{payError}</p>}
             {payStatus && <p className="inv-pay__note">{payStatus}</p>}
             {payStatusError && <p className="inv-pay__note">{payStatusError}</p>}
-            <IonButton expand="block" fill="outline" disabled={statusChecking} onClick={handleCheckPay}>
+            <IonButton expand="block" fill="outline" disabled={statusChecking} onClick={() => void handleCheckPay()}>
               {statusChecking ? <IonSpinner name="crescent" slot="start" /> : null}
               Проверить оплату
             </IonButton>
           </IonContent>
         </IonModal>
       </IonContent>
-
-      <div className="inv-details__fab-bar">
-        <div className="inv-details__status-actions">
-          {(statusKind === 'assigned' || statusKind === 'other') && (
-            <>
-              <IonButton
-                expand="block"
-                fill="outline"
-                color="primary"
-                className="inv-details__status-btn"
-                disabled={statusSaving}
-                onClick={() => handleSetStatus(STATUS_IN_PROGRESS)}
-              >
-                {statusSaving ? (
-                  <IonSpinner name="crescent" slot="start" />
-                ) : (
-                  <IonIcon icon={playOutline} slot="start" />
-                )}
-                Взять в работу
-              </IonButton>
-              <IonButton
-                expand="block"
-                fill="outline"
-                color="warning"
-                className="inv-details__status-btn"
-                disabled={statusSaving}
-                onClick={() => openStatusComment(STATUS_POSTPONED)}
-              >
-                {statusSaving ? (
-                  <IonSpinner name="crescent" slot="start" />
-                ) : (
-                  <IonIcon icon={pauseOutline} slot="start" />
-                )}
-                Отложить
-              </IonButton>
-            </>
-          )}
-
-          {statusKind === 'in_progress' && (
-            <>
-              <IonButton
-                expand="block"
-                fill="outline"
-                color="warning"
-                className="inv-details__status-btn"
-                disabled={statusSaving}
-                onClick={() => openStatusComment(STATUS_POSTPONED)}
-              >
-                {statusSaving ? (
-                  <IonSpinner name="crescent" slot="start" />
-                ) : (
-                  <IonIcon icon={pauseOutline} slot="start" />
-                )}
-                Отложить
-              </IonButton>
-              <IonButton
-                expand="block"
-                fill="solid"
-                color="success"
-                className="inv-details__status-btn"
-                disabled={statusSaving}
-                onClick={() => openStatusComment(STATUS_DONE)}
-              >
-                {statusSaving ? (
-                  <IonSpinner name="crescent" slot="start" />
-                ) : (
-                  <IonIcon icon={checkmarkDoneOutline} slot="start" />
-                )}
-                Завершить
-              </IonButton>
-            </>
-          )}
-
-          {(statusKind === 'postponed' || statusKind === 'done') && (
-            <IonButton
-              expand="block"
-              fill="outline"
-              color="primary"
-              className="inv-details__status-btn inv-details__status-btn--full"
-              disabled={statusSaving}
-              onClick={() => handleSetStatus(STATUS_IN_PROGRESS)}
-            >
-              {statusSaving ? (
-                <IonSpinner name="crescent" slot="start" />
-              ) : (
-                <IonIcon icon={playOutline} slot="start" />
-              )}
-              Вернуть в работу
-            </IonButton>
-          )}
-        </div>
-
-        <IonButton expand="block" onClick={() => history.push(`/app/invoices/${id}/acts`)}>
-          Перейти к актам
-          <IonIcon slot="end" icon={arrowForwardOutline} />
-        </IonButton>
-      </div>
     </IonPage>
   );
 };

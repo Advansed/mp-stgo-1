@@ -14,9 +14,18 @@ function str(v: unknown): string {
 }
 
 function pickWorksRows(source: unknown): unknown[] {
-  const works = pickArray(source, ['works', 'work_list', 'jobs', 'services_list']);
-  if (works.length) return works;
-  return pickArray(source, ['equipments', 'equips', 'equipment']);
+  return pickArray(source, ['works', 'work_list', 'jobs', 'services_list']);
+}
+
+function savedDone(row: Record<string, unknown>, previous: Record<string, unknown>[]): string {
+  const id = str(row.id);
+  const workId = str(row.work_id);
+  const equipId = str(row.equip_id);
+  const found = previous.find((item) => {
+    if (id && str(item.id) === id) return true;
+    return Boolean(workId) && str(item.work_id) === workId && str(item.equip_id) === equipId;
+  });
+  return str(found?.done) || 'Да';
 }
 
 function classifyEquipment(row: Record<string, unknown>): EqSlot {
@@ -28,53 +37,47 @@ function classifyEquipment(row: Record<string, unknown>): EqSlot {
   return 'other';
 }
 
-/** Заполняет svc* и eq_* из табличной части заявки (works). */
+/** Заполняет услуги акта работами текущей заявки. */
 export function applyWorksToWcTo(
   data: Record<string, unknown>,
   source?: unknown
 ): Record<string, unknown> {
   const rows = pickWorksRows(source ?? data);
-  if (!rows.length) return data;
-
   const next = { ...data };
-  const hasAnySvc = Array.from({ length: WC_TO_MAX_SERVICES }, (_, i) => i + 1).some((n) =>
-    str(next[`svc${n}_name`])
-  );
+  const previous = Array.isArray(next.services) ? next.services.map(asObj) : [];
 
-  const savedServices = Array.isArray(next.services) ? next.services.filter(Boolean) : [];
-  if (!savedServices.length && !hasAnySvc) {
-    next.services = rows.map((raw, index) => {
-      const row = asObj(raw);
-      const amountRaw = Number(row.amount ?? row.qty ?? row.quantity ?? row.count);
-      const amount = amountRaw > 0 ? amountRaw : 1;
-      const price = Number(row.price ?? row.tarif ?? row.cost) || 0;
-      return {
-        id: str(row.id) || `svc_${index + 1}`,
-        work_id: str(row.work_id),
-        work: str(row.work ?? row.service ?? row.type),
-        equip_id: str(row.equip_id),
-        equipment: str(row.equipment ?? row.model ?? row.mark ?? row.name),
-        unit: str(row.unit ?? row.ed) || 'операция',
-        amount,
-        price,
-        sum: Math.round(amount * price * 100) / 100,
-        done: 'Да',
-      };
-    });
-    rows.slice(0, WC_TO_MAX_SERVICES).forEach((raw, i) => {
-      const row = asObj(raw);
-      const n = i + 1;
-      next[`svc${n}_name`] = str(row.work ?? row.service ?? row.type);
-      const qty = row.amount ?? row.qty ?? row.quantity ?? row.count;
-      if (qty !== undefined && qty !== null && qty !== '') next[`svc${n}_qty`] = qty;
-      const price = row.tarif ?? row.price ?? row.cost;
-      if (price !== undefined && price !== null && price !== '') next[`svc${n}_price`] = price;
-      if (!str(next[`svc${n}_unit`])) {
-        next[`svc${n}_unit`] = str(row.unit ?? row.ed) || 'операция';
-      }
-      if (!str(next[`svc${n}_done`])) next[`svc${n}_done`] = 'Да';
-    });
+  next.services = rows.map((raw, index) => {
+    const row = asObj(raw);
+    const amountRaw = Number(row.amount ?? row.qty ?? row.quantity ?? row.count);
+    const amount = amountRaw > 0 ? amountRaw : 1;
+    const price = Number(row.price ?? row.tarif ?? row.cost) || 0;
+    const work = str(row.work ?? row.service ?? row.type ?? row.name);
+    return {
+      id: str(row.id) || `svc_${index + 1}`,
+      work_id: str(row.work_id),
+      work,
+      equip_id: str(row.equip_id),
+      equipment: str(row.equipment ?? row.model ?? row.mark ?? row.name),
+      unit: str(row.unit ?? row.ed) || 'операция',
+      amount,
+      price,
+      sum: Number(row.sum) || Math.round(amount * price * 100) / 100,
+      done: savedDone(row, previous),
+    };
+  });
+
+  const slots = Math.max(rows.length, WC_TO_MAX_SERVICES);
+  for (let n = 1; n <= slots; n += 1) {
+    const service = asObj((next.services as Record<string, unknown>[])[n - 1]);
+    const work = str(service.work);
+    next[`svc${n}_name`] = work;
+    next[`svc${n}_unit`] = work ? str(service.unit) || 'операция' : '';
+    next[`svc${n}_qty`] = work ? service.amount : '';
+    next[`svc${n}_price`] = work ? service.price : '';
+    next[`svc${n}_done`] = work ? str(service.done) || 'Да' : '';
   }
+
+  if (!rows.length) return next;
 
   const filledSlots = new Set<EqSlot>();
   for (const raw of rows) {

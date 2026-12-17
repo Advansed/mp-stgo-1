@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { licsApi } from '../../api/licsApi';
-import { getWorks, type PriceWork } from '../../api/worksApi';
 import { pickArray, unwrapLic } from '../../domain/objects';
 import { useAuthStore } from '../../store/authStore';
 import { normalizeAddress } from '../../utils/formatters';
@@ -39,10 +38,6 @@ const EQ_KEYS = [
 ];
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
-
-function newId(prefix: string) {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
 
 function asText(value: unknown): string {
   if (value && typeof value === 'object') return normalizeAddress(value) || '';
@@ -124,21 +119,6 @@ export function servicesFromDetails(data: Record<string, unknown>): RequestServi
     });
   }
   return rows;
-}
-
-function emptyService(): RequestServiceRow {
-  return {
-    id: newId('svc'),
-    work_id: '',
-    work: '',
-    equip_id: '',
-    equipment: '',
-    unit: 'операция',
-    amount: 1,
-    price: 0,
-    sum: 0,
-    done: 'Да',
-  };
 }
 
 function Section({
@@ -332,7 +312,6 @@ function validate(form: FormState): string {
   if (!form.owner_name) return 'Укажите ФИО абонента';
   if (!form.object_address) return 'Укажите адрес';
   if (!form.technician_name) return 'Укажите ФИО исполнителя';
-  if (!form.services.some((row) => row.work_id || row.work)) return 'Добавьте хотя бы одну услугу';
   return '';
 }
 
@@ -363,12 +342,27 @@ interface WorkCompletedRequestsProps {
 const WorkCompletedRequests: React.FC<WorkCompletedRequestsProps> = ({ initialData = {}, onSave }) => {
   const token = useAuthStore((s) => s.token);
   const [form, setForm] = useState<FormState>(() => stateFromData(initialData));
+  const servicesKey = JSON.stringify(
+    (Array.isArray(initialData.services) ? initialData.services : []).map((row) => {
+      const item = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+      return [item.id, item.work_id, item.work, item.equip_id, item.equipment, item.amount, item.price, item.sum];
+    })
+  );
+
+  useEffect(() => {
+    setForm((prev) => {
+      const incoming = servicesFromDetails(initialData);
+      const services = incoming.map((row) => {
+        const current = prev.services.find(
+          (item) => item.id === row.id || (item.work_id && item.work_id === row.work_id && item.equip_id === row.equip_id)
+        );
+        return current ? { ...row, done: current.done } : row;
+      });
+      return { ...prev, services };
+    });
+  }, [servicesKey, initialData]);
   const [equipments, setEquipments] = useState<LicEquipmentItem[]>([]);
   const [equipmentsLoading, setEquipmentsLoading] = useState(false);
-  const [priceWorks, setPriceWorks] = useState<PriceWork[]>([]);
-  const [worksLoading, setWorksLoading] = useState(false);
-  const [openServiceId, setOpenServiceId] = useState('');
-  const [priceSearch, setPriceSearch] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -400,59 +394,14 @@ const WorkCompletedRequests: React.FC<WorkCompletedRequestsProps> = ({ initialDa
     };
   }, [token, form.lic]);
 
-  useEffect(() => {
-    if (!equipments.length) return;
-    setForm((prev) => {
-      let changed = false;
-      const services = prev.services.map((row) => {
-        if (row.equip_id && equipments.some((eq) => eq.id === row.equip_id)) return row;
-        const match = equipments.find((eq) => row.equipment && eq.name === row.equipment);
-        if (!match) return row;
-        changed = true;
-        return { ...row, equip_id: match.id, equipment: match.name };
-      });
-      return changed ? { ...prev, services } : prev;
-    });
-  }, [equipments]);
-
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-    setWorksLoading(true);
-    getWorks(token)
-      .then((list) => {
-        if (!cancelled) setPriceWorks(list);
-      })
-      .catch(() => {
-        if (!cancelled) setPriceWorks([]);
-      })
-      .finally(() => {
-        if (!cancelled) setWorksLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [token]);
-
-  const filteredWorks = useMemo(() => {
-    const query = priceSearch.trim().toLowerCase();
-    if (!query) return priceWorks;
-    return priceWorks.filter((work) => work.name.toLowerCase().includes(query));
-  }, [priceWorks, priceSearch]);
-
-  const total = form.services.reduce((sum, row) => sum + (row.work_id || row.work ? Number(row.sum) || 0 : 0), 0);
+  const total = form.services.reduce((sum, row) => sum + (row.work ? Number(row.sum) || 0 : 0), 0);
 
   const patch = (next: Partial<FormState>) => setForm((prev) => ({ ...prev, ...next }));
 
-  const patchService = (id: string, change: Partial<RequestServiceRow>) => {
+  const setDone = (id: string, done: string) => {
     setForm((prev) => ({
       ...prev,
-      services: prev.services.map((row) => {
-        if (row.id !== id) return row;
-        const next = { ...row, ...change };
-        next.sum = Math.round((Number(next.amount) || 0) * (Number(next.price) || 0) * 100) / 100;
-        return next;
-      }),
+      services: prev.services.map((row) => (row.id === id ? { ...row, done } : row)),
     }));
   };
 
@@ -557,131 +506,28 @@ const WorkCompletedRequests: React.FC<WorkCompletedRequestsProps> = ({ initialDa
         )}
       </Section>
 
-      <Section step="04" title="Услуги" hint="Добавьте строку и выберите работу. Оборудование — из списка счёта.">
-        <div className={styles.cardHead}>
-          <h3 className={styles.cardTitle}>Табличная часть</h3>
-          <button
-            type="button"
-            className={styles.chip}
-            onClick={() => {
-              const row = emptyService();
-              setForm((prev) => ({ ...prev, services: [...prev.services, row] }));
-              setOpenServiceId(row.id);
-              setPriceSearch('');
-            }}
-          >
-            + Добавить услугу
-          </button>
-        </div>
+      <Section step="04" title="Услуги" hint="Строки берутся из заявки. Здесь можно отметить, выполнена ли работа.">
         {form.services.length === 0 ? (
-          <p className={styles.empty}>Услуги пока не добавлены.</p>
+          <p className={styles.empty}>В заявке нет работ.</p>
         ) : (
-          form.services.map((row, index) => {
-            const open = openServiceId === row.id;
-            const matched = equipments.find((eq) => eq.id === row.equip_id)
-              || equipments.find((eq) => row.equipment && eq.name === row.equipment);
-            const known = Boolean(matched);
-            return (
-              <article key={row.id} className={styles.card}>
-                <div className={styles.cardHead}>
-                  <h3 className={styles.cardTitle}>{row.work || `Услуга ${index + 1}`}</h3>
-                  <button
-                    type="button"
-                    className={styles.trash}
-                    onClick={() => setForm((prev) => ({ ...prev, services: prev.services.filter((item) => item.id !== row.id) }))}
-                  >
-                    Удалить
-                  </button>
-                </div>
-                <Field label="Прейскурант" required>
-                  <button
-                    type="button"
-                    className={styles.picker}
-                    onClick={() => {
-                      setOpenServiceId(open ? '' : row.id);
-                      setPriceSearch('');
-                    }}
-                  >
-                    {worksLoading ? 'Загружаем прейскурант…' : row.work || 'Выберите услугу'}
-                  </button>
-                  {open && (
-                    <div className={styles.menu}>
-                      <input
-                        type="search"
-                        className={styles.menuSearch}
-                        placeholder="Найти услугу"
-                        value={priceSearch}
-                        onChange={(e) => setPriceSearch(e.target.value)}
-                      />
-                      {worksLoading ? (
-                        <p>Загрузка…</p>
-                      ) : filteredWorks.length === 0 ? (
-                        <p>{priceWorks.length ? 'Ничего не найдено' : 'Прейскурант пуст'}</p>
-                      ) : (
-                        filteredWorks.map((work) => (
-                          <button
-                            type="button"
-                            key={work.id}
-                            className={row.work_id === work.id ? styles.menuSelected : undefined}
-                            onClick={() => {
-                              patchService(row.id, { work_id: work.id, work: work.name, price: work.price });
-                              setOpenServiceId('');
-                              setPriceSearch('');
-                            }}
-                          >
-                            {work.name}
-                            <small>{money(work.price)}</small>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </Field>
-                <div className={styles.pair}>
-                  <Field label="Оборудование" optional>
-                    <select
-                      value={matched?.id || row.equip_id}
-                      onChange={(e) => {
-                        const equipId = e.target.value;
-                        const selected = equipments.find((eq) => eq.id === equipId);
-                        patchService(row.id, {
-                          equip_id: equipId,
-                          equipment: selected?.name || '',
-                        });
-                      }}
-                    >
-                      <option value="">Без оборудования</option>
-                      {!known && row.equip_id ? <option value={row.equip_id}>{row.equipment || row.equip_id}</option> : null}
-                      {equipments.map((eq) => (
-                        <option key={eq.id} value={eq.id}>
-                          {eq.name}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  <Field label="Количество">
-                    <input
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      value={row.amount}
-                      onChange={(e) => patchService(row.id, { amount: Math.max(1, Number(e.target.value) || 1) })}
-                    />
-                  </Field>
-                </div>
-                <p className={styles.hint}>
-                  {row.work ? `${money(row.price)} · ${money(row.sum)}` : 'Выберите услугу по прейскуранту'}
-                </p>
-                <Field label="Выполнено">
-                  <select value={row.done} onChange={(e) => patchService(row.id, { done: e.target.value })}>
-                    <option value="Да">Да</option>
-                    <option value="Нет">Нет</option>
-                  </select>
-                </Field>
-              </article>
-            );
-          })
+          form.services.map((row, index) => (
+            <article key={row.id} className={styles.card}>
+              <div className={styles.cardHead}>
+                <h3 className={styles.cardTitle}>{row.work || `Услуга ${index + 1}`}</h3>
+              </div>
+              <p className={styles.hint}>
+                {row.equipment || 'Без оборудования'}
+                {` · ${row.amount} ${row.unit || 'операция'}`}
+                {` · ${money(row.price)} · ${money(row.sum)}`}
+              </p>
+              <Field label="Выполнено">
+                <select value={row.done} onChange={(e) => setDone(row.id, e.target.value)}>
+                  <option value="Да">Да</option>
+                  <option value="Нет">Нет</option>
+                </select>
+              </Field>
+            </article>
+          ))
         )}
         <div className={styles.total}>
           <span>Итого по выбранным услугам</span>

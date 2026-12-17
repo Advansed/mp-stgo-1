@@ -4,6 +4,9 @@ export const API_METHODS = {
   LOGIN:            'login',
   INVOICES:         'mp_invoices',
   SET_INV:          'mp_set_inv',
+  SET_INVOICE:      'set_invoice',
+  WORKERS:          'workers',
+  WORK_TYPES:       'get_work_types',
   
   // Варианты для обновления адреса (используем в Fallback)
   UPDATE_ADDRESS_V1: 'upd_inv_address',    // Старый (дает ошибку)
