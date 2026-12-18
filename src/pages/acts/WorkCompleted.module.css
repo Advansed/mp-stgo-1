@@ -2,7 +2,7 @@
   display: grid;
   gap: 12px;
   min-height: 100%;
-  padding: 12px 12px 28px;
+  padding: 12px 12px calc(112px + env(safe-area-inset-bottom, 0px));
   background: var(--stng-bg, #f4f7fb);
   box-sizing: border-box;
 }
@@ -347,7 +347,8 @@
   justify-content: flex-end;
   gap: 10px;
   position: sticky;
-  bottom: 0;
+  z-index: 2;
+  bottom: calc(100px + env(safe-area-inset-bottom, 0px));
   padding: 12px;
   border: 1px solid var(--stng-border, #d7e3ea);
   border-radius: var(--stng-radius-lg, 16px);
