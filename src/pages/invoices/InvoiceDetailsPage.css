@@ -455,3 +455,7 @@
 .inv-wide {
   width: 100%;
 }
+
+.inv-details .inv-wide + .inv-wide {
+  margin-top: 8px;
+}

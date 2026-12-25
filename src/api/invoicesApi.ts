@@ -92,4 +92,18 @@ export const invoicesApi = {
       { token, invoice_id: invoiceId }
     );
   },
+
+  createEvotor: async (token: string, invoiceId: string) => {
+    return post<{ receipt_uuid?: string; status?: string }>(
+      API_METHODS.EVOTOR,
+      { token, invoice_id: invoiceId }
+    );
+  },
+
+  checkEvotor: async (token: string, invoiceId: string) => {
+    return post<{ receipt_uuid?: string; status?: string }>(
+      API_METHODS.EVOTOR_STATUS,
+      { token, invoice_id: invoiceId }
+    );
+  },
 };

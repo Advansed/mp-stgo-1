@@ -207,6 +207,11 @@ export const InvoiceDetailsPage: React.FC = () => {
   const [payStatus, setPayStatus] = useState('');
   const [payStatusError, setPayStatusError] = useState('');
   const [statusChecking, setStatusChecking] = useState(false);
+  const [evotorOpen, setEvotorOpen] = useState(false);
+  const [evotorLoading, setEvotorLoading] = useState(false);
+  const [evotorError, setEvotorError] = useState('');
+  const [evotorStatus, setEvotorStatus] = useState('');
+  const [evotorChecking, setEvotorChecking] = useState(false);
   const seeded = useRef<string | null>(null);
   const licFetchAttemptedRef = useRef<string | null>(null);
 
@@ -473,6 +478,35 @@ export const InvoiceDetailsPage: React.FC = () => {
     setStatusChecking(false);
   };
 
+  const handleEvotorPay = async () => {
+    if (!token || !invoice || payAmount <= 0 || evotorLoading) return;
+    setEvotorOpen(true);
+    setEvotorLoading(true);
+    setEvotorError('');
+    setEvotorStatus('');
+    const res = await invoicesApi.createEvotor(token, invoice.id);
+    if (!res.success) {
+      setEvotorError(res.message || res.description || 'Не удалось создать заказ на кассе');
+    } else {
+      setEvotorStatus(res.data?.status === 'paid' ? 'Оплачено' : 'Чек отправлен на кассу. Ожидает оплату');
+    }
+    setEvotorLoading(false);
+  };
+
+  const handleCheckEvotor = async () => {
+    if (!token || !invoice || evotorChecking) return;
+    setEvotorChecking(true);
+    setEvotorError('');
+    const res = await invoicesApi.checkEvotor(token, invoice.id);
+    if (!res.success) {
+      setEvotorStatus('');
+      setEvotorError(res.message || res.description || 'Оплата не найдена');
+    } else {
+      setEvotorStatus(res.data?.status === 'paid' ? 'Оплачено' : 'Ожидает оплату');
+    }
+    setEvotorChecking(false);
+  };
+
   if (loading && !found && !invoice) {
     return (
       <IonPage className="inv-details">
@@ -548,6 +582,15 @@ export const InvoiceDetailsPage: React.FC = () => {
                   <input readOnly value={hasLic ? licCode : 'Не указан'} />
                 </label>
                 {errors.lic && <p className={styles.error}>{errors.lic}</p>}
+                {hasLic && (
+                  <label className={styles.field}>
+                    <span>Договор тех обслуживания</span>
+                    <input
+                      readOnly
+                      value={String(invoice.agree_name || licDetails?.agree_name || '').trim() || 'Нет договора'}
+                    />
+                  </label>
+                )}
                 <div className={styles.pair}>
                   <label className={styles.field}>
                     <span>Заявитель <b>*</b></span>
@@ -702,6 +745,9 @@ export const InvoiceDetailsPage: React.FC = () => {
                 <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || payLoading} onClick={() => void handlePay()}>
                   {payLoading ? 'Создаю оплату…' : 'Оплатить'}
                 </button>
+                <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || evotorLoading} onClick={() => void handleEvotorPay()}>
+                  {evotorLoading ? 'Отправляю на кассу…' : 'Оплатить через Эвотор'}
+                </button>
               </section>
 
               <section className={styles.section}>
@@ -844,6 +890,31 @@ export const InvoiceDetailsPage: React.FC = () => {
             {payStatusError && <p className="inv-pay__note">{payStatusError}</p>}
             <IonButton expand="block" fill="outline" disabled={statusChecking} onClick={() => void handleCheckPay()}>
               {statusChecking ? <IonSpinner name="crescent" slot="start" /> : null}
+              Проверить оплату
+            </IonButton>
+          </IonContent>
+        </IonModal>
+
+        <IonModal isOpen={evotorOpen} onDidDismiss={() => setEvotorOpen(false)}>
+          <IonHeader>
+            <IonToolbar>
+              <IonTitle>Оплата Эвотор</IonTitle>
+              <IonButtons slot="end">
+                <IonButton onClick={() => setEvotorOpen(false)}>Закрыть</IonButton>
+              </IonButtons>
+            </IonToolbar>
+          </IonHeader>
+          <IonContent className="ion-padding">
+            <p className="inv-pay__note">К оплате {formatSum(payAmount)}</p>
+            {evotorLoading && (
+              <div className="inv-pay__note">
+                <IonSpinner name="crescent" />
+              </div>
+            )}
+            {evotorError && <p className="inv-pay__note">{evotorError}</p>}
+            {evotorStatus && <p className="inv-pay__note">{evotorStatus}</p>}
+            <IonButton expand="block" fill="outline" disabled={evotorChecking || evotorLoading} onClick={() => void handleCheckEvotor()}>
+              {evotorChecking ? <IonSpinner name="crescent" slot="start" /> : null}
               Проверить оплату
             </IonButton>
           </IonContent>
