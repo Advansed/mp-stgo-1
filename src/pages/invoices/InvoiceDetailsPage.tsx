@@ -212,6 +212,7 @@ export const InvoiceDetailsPage: React.FC = () => {
   const [evotorError, setEvotorError] = useState('');
   const [evotorStatus, setEvotorStatus] = useState('');
   const [evotorChecking, setEvotorChecking] = useState(false);
+  const [hasEvotorDevice, setHasEvotorDevice] = useState(Boolean(user?.device_id));
   const seeded = useRef<string | null>(null);
   const licFetchAttemptedRef = useRef<string | null>(null);
 
@@ -256,6 +257,9 @@ export const InvoiceDetailsPage: React.FC = () => {
     getWorkTypes(token).then(setKinds).catch(() => setKinds([]));
     getWorks(token).then(setPrices).catch(() => setPrices([]));
     invoicesApi.listWorkers(token).then(setWorkers).catch(() => setWorkers([]));
+    invoicesApi.getEvotorDevice(token)
+      .then((res) => setHasEvotorDevice(Boolean(res.success && res.data?.device_id)))
+      .catch(() => setHasEvotorDevice(false));
   }, [token]);
 
   useEffect(() => {
@@ -479,7 +483,7 @@ export const InvoiceDetailsPage: React.FC = () => {
   };
 
   const handleEvotorPay = async () => {
-    if (!token || !invoice || payAmount <= 0 || evotorLoading) return;
+    if (!token || !invoice || payAmount <= 0 || evotorLoading || !hasEvotorDevice) return;
     setEvotorOpen(true);
     setEvotorLoading(true);
     setEvotorError('');
@@ -745,9 +749,11 @@ export const InvoiceDetailsPage: React.FC = () => {
                 <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || payLoading} onClick={() => void handlePay()}>
                   {payLoading ? 'Создаю оплату…' : 'Оплатить'}
                 </button>
-                <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || evotorLoading} onClick={() => void handleEvotorPay()}>
-                  {evotorLoading ? 'Отправляю на кассу…' : 'Оплатить через Эвотор'}
-                </button>
+                {hasEvotorDevice && (
+                  <button type="button" className={`${styles.save} inv-wide`} disabled={payAmount <= 0 || evotorLoading} onClick={() => void handleEvotorPay()}>
+                    {evotorLoading ? 'Отправляю на кассу…' : 'Оплатить через Эвотор'}
+                  </button>
+                )}
               </section>
 
               <section className={styles.section}>
@@ -895,7 +901,7 @@ export const InvoiceDetailsPage: React.FC = () => {
           </IonContent>
         </IonModal>
 
-        <IonModal isOpen={evotorOpen} onDidDismiss={() => setEvotorOpen(false)}>
+        <IonModal isOpen={hasEvotorDevice && evotorOpen} onDidDismiss={() => setEvotorOpen(false)}>
           <IonHeader>
             <IonToolbar>
               <IonTitle>Оплата Эвотор</IonTitle>

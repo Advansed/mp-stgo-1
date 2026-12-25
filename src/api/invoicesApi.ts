@@ -106,4 +106,11 @@ export const invoicesApi = {
       { token, invoice_id: invoiceId }
     );
   },
+
+  getEvotorDevice: async (token: string) => {
+    return post<{ device_id?: string | null; name?: string | null }>(
+      API_METHODS.EVOTOR_DEVICE,
+      { token }
+    );
+  },
 };

@@ -7,6 +7,7 @@ interface User {
   name: string;
   fullName?: string;
   role?: string;
+  device_id?: string | null;
 }
 
 interface AuthState {

@@ -32,6 +32,7 @@ export const API_METHODS = {
   SBP_STATUS:       'mp_sbp_status',
   EVOTOR:           'mp_evotor',
   EVOTOR_STATUS:    'mp_evotor_status',
+  EVOTOR_DEVICE:    'mp_evotor_device',
 
   // Смена
   OPEN_SESSION:     'open_session',
